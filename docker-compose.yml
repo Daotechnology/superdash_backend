@@ -1,0 +1,21 @@
+services:
+  superdash:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3000:3000"
+    env_file: .env
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - AGGREGATOR_BASE_URL=http://aggregator:8080
+    networks:
+      - default
+      - aggregator_net
+    restart: unless-stopped
+
+networks:
+  aggregator_net:
+    external: true
+    name: qoray-agregator_default

@@ -1,0 +1,63 @@
+'use strict';
+
+const mongoose = require('mongoose');
+
+const locationSchema = new mongoose.Schema(
+  {
+    address: { type: String, trim: true },
+    state: { type: String, trim: true },
+    lga: { type: String, trim: true },
+    latitude: { type: Number, min: -90, max: 90 },
+    longitude: { type: Number, min: -180, max: 180 },
+  },
+  { _id: false },
+);
+
+const stationSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    station_id: { type: String, required: true, unique: true, trim: true, uppercase: true },
+    type: { type: String, enum: ['swap', 'charge'], required: true },
+    status: { type: String, enum: ['active', 'inactive', 'maintenance'], default: 'active' },
+    location: { type: locationSchema, default: {} },
+  },
+  { timestamps: true },
+);
+
+const cabinetSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    cabinet_id: { type: String, required: true, trim: true, uppercase: true },
+    station_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Station', required: true },
+    provider: { type: String, enum: ['kingbo', 'jinpeng'], required: true },
+    price: { type: Number, default: null },
+    box_count: { type: Number, default: 12 },
+    status: { type: String, enum: ['active', 'inactive', 'maintenance'], default: 'active' },
+  },
+  { timestamps: true },
+);
+
+const chargeBoxSchema = new mongoose.Schema(
+  {
+    name: { type: String, required: true, trim: true },
+    // NOT uppercased — must match the aggregator's charge_point_id byte-for-byte,
+    // and real OCPP charge point IDs are arbitrary, case-sensitive strings.
+    chargebox_id: { type: String, required: true, trim: true },
+    station_id: { type: mongoose.Schema.Types.ObjectId, ref: 'Station', required: true },
+    provider: { type: String, enum: ['infypower', 'bluesky'], required: true },
+    type: { type: String, enum: ['ac', 'dc'], required: true },
+    price: { type: Number, default: null },
+    status: { type: String, enum: ['active', 'inactive', 'maintenance'], default: 'active' },
+  },
+  { timestamps: true },
+);
+
+// cabinet_id unique within a station
+cabinetSchema.index({ station_id: 1, cabinet_id: 1 }, { unique: true });
+chargeBoxSchema.index({ station_id: 1, chargebox_id: 1 }, { unique: true });
+
+const Station = mongoose.model('Station', stationSchema);
+const Cabinet = mongoose.model('Cabinet', cabinetSchema);
+const ChargeBox = mongoose.model('ChargeBox', chargeBoxSchema);
+
+module.exports = { Station, Cabinet, ChargeBox };

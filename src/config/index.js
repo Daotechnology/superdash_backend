@@ -1,0 +1,81 @@
+'use strict';
+
+require('dotenv').config();
+
+const Joi = require('joi');
+
+const schema = Joi.object({
+  NODE_ENV: Joi.string().valid('development', 'production', 'test').default('development'),
+  PORT: Joi.number().integer().min(1).max(65535).default(3000),
+  APP_NAME: Joi.string().default('superdash'),
+
+  CORS_ORIGIN: Joi.string().default('*'),
+  RATE_LIMIT_WINDOW_MS: Joi.number().integer().default(15 * 60 * 1000),
+  RATE_LIMIT_MAX: Joi.number().integer().default(100),
+
+  LOG_LEVEL: Joi.string()
+    .valid('fatal', 'error', 'warn', 'info', 'debug', 'trace')
+    .default('info'),
+
+  DATABASE_URL: Joi.string().required(),
+
+  JWT_SECRET: Joi.string().min(32).required(),
+  JWT_EXPIRES_IN: Joi.string().default('7d'),
+
+  ADMIN_API_KEY: Joi.string().min(16).required(),
+
+  MAPS_API_KEY: Joi.string().required(),
+
+  AGGREGATOR_BASE_URL: Joi.string().uri().required(),
+  AGGREGATOR_API_KEY: Joi.string().min(16).required(),
+}).unknown(true);
+
+const { error, value: env } = schema.validate(process.env);
+
+if (error) {
+  throw new Error(`Config validation error: ${error.message}`);
+}
+
+module.exports = {
+  env: env.NODE_ENV,
+  port: env.PORT,
+  appName: env.APP_NAME,
+  isDev: env.NODE_ENV === 'development',
+  isProd: env.NODE_ENV === 'production',
+  isTest: env.NODE_ENV === 'test',
+
+  cors: {
+    origin: env.CORS_ORIGIN,
+  },
+
+  rateLimit: {
+    windowMs: env.RATE_LIMIT_WINDOW_MS,
+    max: env.RATE_LIMIT_MAX,
+  },
+
+  log: {
+    level: env.LOG_LEVEL,
+  },
+
+  db: {
+    url: env.DATABASE_URL,
+  },
+
+  jwt: {
+    secret: env.JWT_SECRET,
+    expiresIn: env.JWT_EXPIRES_IN,
+  },
+
+  admin: {
+    apiKey: env.ADMIN_API_KEY,
+  },
+
+  maps: {
+    apiKey: env.MAPS_API_KEY,
+  },
+
+  aggregator: {
+    baseUrl: env.AGGREGATOR_BASE_URL,
+    apiKey: env.AGGREGATOR_API_KEY,
+  },
+};

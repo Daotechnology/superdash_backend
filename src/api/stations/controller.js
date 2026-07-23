@@ -1,0 +1,687 @@
+'use strict';
+
+const axios = require('axios');
+const { Station, Cabinet, ChargeBox } = require('../../models/station');
+const { NotFoundError, BadRequestError, ConflictError } = require('../../utils/errors');
+const { success, created, noContent } = require('../../utils/response');
+const { geocode } = require('../../utils/geocoder');
+const config = require('../../config');
+
+// ── Station ID generator ─────────────────────────────────────────────────────
+// Produces human-readable IDs like IKEJ-SW-001, LAGI-CH-003
+
+const buildPrefix = (name) => {
+  const words = name
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, '')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  if (words.length === 1) return words[0].slice(0, 4);
+  // two or more words: take first 2 chars of each, up to 6 chars total
+  return words.map((w) => w.slice(0, 2)).join('').slice(0, 6);
+};
+
+const generateStationId = async (name, type) => {
+  const prefix = buildPrefix(name);
+  const typeSuffix = type === 'swap' ? 'SW' : 'CH';
+  const base = `${prefix}-${typeSuffix}`;
+
+  // count existing stations with this same prefix-type to get next sequence
+  const count = await Station.countDocuments({
+    station_id: { $regex: `^${base}-` },
+  });
+
+  const seq = String(count + 1).padStart(3, '0');
+  return `${base}-${seq}`;
+};
+
+// ── Shared aggregator helpers ─────────────────────────────────────────────────
+
+// Build ISO since/until params for current + previous period windows.
+const buildPeriodParams = (period = '7d') => {
+  const now = new Date();
+
+  if (period === '24h') {
+    const since = new Date(now - 864e5);
+    const prevSince = new Date(now - 2 * 864e5);
+    return {
+      current: { since: since.toISOString(), until: now.toISOString() },
+      prev: { since: prevSince.toISOString(), until: since.toISOString() },
+      days: 1,
+    };
+  }
+
+  const days = { '1d': 1, '7d': 7, '30d': 30, '90d': 90 }[period] ?? 7;
+  const since = new Date(now - days * 864e5);
+  const prevSince = new Date(now - 2 * days * 864e5);
+  return {
+    current: { since: since.toISOString(), until: now.toISOString() },
+    prev: { since: prevSince.toISOString(), until: since.toISOString() },
+    days,
+  };
+};
+
+// online = all cabinets active; degraded = some offline; offline = all offline.
+const deriveStationStatus = (cabStats) => {
+  if (!cabStats.length) return 'offline';
+  const online = cabStats.filter((c) => c.status === 'online' || c.status === 'in_use').length;
+  if (online === 0) return 'offline';
+  if (online < cabStats.length) return 'degraded';
+  return 'online';
+};
+
+// Fetch cabinet stats for a set of IDs from the aggregator (single call).
+const fetchCabinetStats = async (cabIDs, since, until) => {
+  if (!cabIDs.length) return {};
+  const { data } = await axios.get(`${config.aggregator.baseUrl}/api/v1/cabinet-stats`, {
+    params: { cabinet_ids: cabIDs.join(','), since, until },
+    headers: { 'X-Api-Key': config.aggregator.apiKey },
+    timeout: 12000,
+  });
+  return Object.fromEntries((data?.data?.cabinets ?? []).map((s) => [s.cabinet_id, s]));
+};
+
+// ── Stations ─────────────────────────────────────────────────────────────────
+
+// UI label → MongoDB status field
+const STATUS_MAP = { active: 'active', degraded: 'maintenance', offline: 'inactive' };
+
+const listStations = async (req, res) => {
+  const { type, status: statusFilter, period = '7d' } = req.query;
+  const filter = {};
+  if (type) filter.type = type;
+  if (statusFilter && statusFilter !== 'all' && STATUS_MAP[statusFilter]) {
+    filter.status = STATUS_MAP[statusFilter];
+  }
+
+  const stations = await Station.find(filter).sort({ createdAt: -1 }).lean();
+  const ids = stations.map((s) => s._id);
+
+  const [allCabinets, chargeBoxCounts] = await Promise.all([
+    Cabinet.find({ station_id: { $in: ids } }).lean(),
+    ChargeBox.aggregate([
+      { $match: { station_id: { $in: ids } } },
+      { $group: { _id: '$station_id', count: { $sum: 1 } } },
+    ]),
+  ]);
+
+  const cbMap = Object.fromEntries(chargeBoxCounts.map((n) => [n._id.toString(), n.count]));
+  const cabsByStation = {};
+  for (const cab of allCabinets) {
+    const sid = cab.station_id.toString();
+    (cabsByStation[sid] ??= []).push(cab);
+  }
+
+  // Two aggregator calls (current + prev period) covering ALL cabinets at once
+  let statsMap = {}, prevStatsMap = {};
+  if (allCabinets.length > 0) {
+    const allCabIDs = allCabinets.map((c) => c.cabinet_id);
+    const { current, prev } = buildPeriodParams(period);
+    try {
+      [statsMap, prevStatsMap] = await Promise.all([
+        fetchCabinetStats(allCabIDs, current.since, current.until),
+        fetchCabinetStats(allCabIDs, prev.since, prev.until),
+      ]);
+    } catch (_) {
+      // aggregator unavailable — return stations without live stats
+    }
+  }
+
+  let data = stations.map((s) => {
+    const sid = s._id.toString();
+    const cabs = cabsByStation[sid] ?? [];
+    const cur = cabs.map((c) => statsMap[c.cabinet_id] ?? { status: 'offline', uptime_pct: 0, session_count: 0, failed_count: 0, fault_count: 0 });
+    const prev = cabs.map((c) => prevStatsMap[c.cabinet_id] ?? { uptime_pct: 0 });
+
+    const liveStatus = deriveStationStatus(cur);
+    const uptimePct = cur.length ? cur.reduce((a, c) => a + (c.uptime_pct ?? 0), 0) / cur.length : null;
+    const prevUptime = prev.length ? prev.reduce((a, c) => a + (c.uptime_pct ?? 0), 0) / prev.length : null;
+    const openAlarms = cur.reduce((a, c) => a + (c.fault_count ?? 0), 0);
+    const totalSwaps = cur.reduce((a, c) => a + (c.session_count ?? 0) + (c.failed_count ?? 0), 0);
+
+    return {
+      ...s,
+      cabinet_count: cabs.length,
+      chargebox_count: cbMap[sid] ?? 0,
+      live_status: liveStatus,
+      uptime_pct: uptimePct !== null ? +uptimePct.toFixed(1) : null,
+      uptime_delta: uptimePct !== null && prevUptime !== null ? +(uptimePct - prevUptime).toFixed(1) : null,
+      open_alarms: openAlarms,
+      total_swaps: totalSwaps,
+    };
+  });
+
+  return success(res, data);
+};
+
+const stationsSummary = async (req, res) => {
+  const { period = '7d' } = req.query;
+  const { current, prev, days } = buildPeriodParams(period);
+
+  const [totalStations, degradedCount, offlineCount, allCabinets, newStations] = await Promise.all([
+    Station.countDocuments(),
+    Station.countDocuments({ status: 'maintenance' }),
+    Station.countDocuments({ status: 'inactive' }),
+    Cabinet.find({}).lean(),
+    Station.countDocuments({ createdAt: { $gte: new Date(current.since), $lte: new Date(current.until) } }),
+  ]);
+
+  const totalCabinets = allCabinets.length;
+
+  if (!allCabinets.length) {
+    return success(res, {
+      total_stations: totalStations,
+      total_delta: newStations,
+      total_cabinets: 0,
+      cabinets_online: 0,
+      total_active_faults: 0,
+      swap_success_rate: null,
+      total_swaps: 0,
+      avg_uptime_pct: null,
+      uptime_delta: null,
+      degraded_count: degradedCount,
+      offline_count: offlineCount,
+      period_days: days,
+    });
+  }
+
+  const allCabIDs = allCabinets.map((c) => c.cabinet_id);
+  let statsMap = {}, prevStatsMap = {};
+  try {
+    [statsMap, prevStatsMap] = await Promise.all([
+      fetchCabinetStats(allCabIDs, current.since, current.until),
+      fetchCabinetStats(allCabIDs, prev.since, prev.until),
+    ]);
+  } catch (_) { /* aggregator unavailable */ }
+
+  let uptimeSum = 0, prevUptimeSum = 0, cabinetsOnline = 0, totalActiveFaults = 0;
+  let totalSwapSuccess = 0, totalSwapFailed = 0;
+  for (const cab of allCabinets) {
+    const cur = statsMap[cab.cabinet_id];
+    const prv = prevStatsMap[cab.cabinet_id];
+    // Always accumulate uptime — cabinets absent from aggregator count as 0%, not excluded.
+    // This keeps the denominator honest: avg is over all totalCabinets, not just those with data.
+    uptimeSum += cur?.uptime_pct ?? 0;
+    prevUptimeSum += prv?.uptime_pct ?? 0;
+    if (!cur) continue;
+    if (cur.status === 'online' || cur.status === 'in_use') cabinetsOnline++;
+    totalActiveFaults += cur.fault_count ?? 0;
+    totalSwapSuccess += cur.session_count ?? 0;
+    totalSwapFailed += cur.failed_count ?? 0;
+  }
+
+  const totalSwaps = totalSwapSuccess + totalSwapFailed;
+  const swapSuccessRate = totalSwaps > 0 ? +(totalSwapSuccess / totalSwaps * 100).toFixed(1) : null;
+
+  const avgUptime = totalCabinets > 0 ? +(uptimeSum / totalCabinets).toFixed(1) : null;
+  const prevAvgUptime = totalCabinets > 0 ? +(prevUptimeSum / totalCabinets).toFixed(1) : null;
+
+  return success(res, {
+    total_stations: totalStations,
+    total_delta: newStations,
+    total_cabinets: totalCabinets,
+    cabinets_online: cabinetsOnline,
+    total_active_faults: totalActiveFaults,
+    swap_success_rate: swapSuccessRate,
+    total_swaps: totalSwaps,
+    avg_uptime_pct: avgUptime,
+    uptime_delta: avgUptime !== null && prevAvgUptime !== null ? +(avgUptime - prevAvgUptime).toFixed(1) : null,
+    degraded_count: degradedCount,
+    offline_count: offlineCount,
+    period_days: days,
+  });
+};
+
+const getStation = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+
+  const [cabinets, chargeBoxes] = await Promise.all([
+    Cabinet.find({ station_id: station._id }).sort({ createdAt: -1 }).lean(),
+    ChargeBox.find({ station_id: station._id }).sort({ createdAt: -1 }).lean(),
+  ]);
+
+  return success(res, { ...station, cabinets, charge_boxes: chargeBoxes });
+};
+
+const createStation = async (req, res) => {
+  const body = { ...req.body };
+
+  body.station_id = await generateStationId(body.name, body.type);
+
+  // auto-geocode address → coordinates
+  if (body.location?.address) {
+    const coords = await geocode(body.location.address);
+    if (coords) {
+      body.location = { ...body.location, ...coords };
+    }
+  }
+
+  const station = await Station.create(body);
+  return created(res, station, 'Station created');
+};
+
+const updateStation = async (req, res) => {
+  const body = { ...req.body };
+
+  // re-geocode if address changed
+  if (body.location?.address) {
+    const coords = await geocode(body.location.address);
+    if (coords) {
+      body.location = { ...body.location, ...coords };
+    }
+  }
+
+  const station = await Station.findByIdAndUpdate(req.params.id, body, { new: true });
+  if (!station) throw new NotFoundError('Station not found');
+  return success(res, station, 'Station updated');
+};
+
+const deleteStation = async (req, res) => {
+  const station = await Station.findById(req.params.id);
+  if (!station) throw new NotFoundError('Station not found');
+
+  await Promise.all([
+    Cabinet.deleteMany({ station_id: station._id }),
+    ChargeBox.deleteMany({ station_id: station._id }),
+    station.deleteOne(),
+  ]);
+
+  return noContent(res);
+};
+
+// ── Cabinets ────────────────────────────────────────────────────────────────
+
+const listCabinets = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+  if (station.type !== 'swap') throw new BadRequestError('Cabinets only belong to swap stations');
+
+  const cabinets = await Cabinet.find({ station_id: station._id }).sort({ createdAt: -1 }).lean();
+
+  // Enrich with live aggregator stats when there are registered cabinets
+  let statsMap = {};
+  if (cabinets.length > 0) {
+    const cabinetIds = cabinets.map((c) => c.cabinet_id);
+    const { period = '30d' } = req.query;
+    try {
+      const { data: result } = await axios.get(`${config.aggregator.baseUrl}/api/v1/cabinet-stats`, {
+        params: { cabinet_ids: cabinetIds.join(','), period },
+        headers: { 'X-Api-Key': config.aggregator.apiKey },
+        timeout: 8000,
+      });
+      for (const stat of result.data?.cabinets ?? []) {
+        statsMap[stat.cabinet_id] = stat;
+      }
+    } catch (_) {
+      // aggregator unavailable — return raw cabinet list without stats
+    }
+  }
+
+  const data = cabinets.map((c) => {
+    const stat = statsMap[c.cabinet_id] || {};
+    return {
+      ...c,
+      session_count: stat.session_count ?? 0,
+      failed_count: stat.failed_count ?? 0,
+      fault_count: stat.fault_count ?? 0,
+      uptime_pct: stat.uptime_pct ?? null,
+      live_status: stat.status ?? 'unknown',
+      last_seen: stat.last_seen ?? null,
+    };
+  });
+
+  return success(res, data);
+};
+
+const addCabinet = async (req, res) => {
+  const station = await Station.findById(req.params.id);
+  if (!station) throw new NotFoundError('Station not found');
+  if (station.type !== 'swap') throw new BadRequestError('Cabinets can only be added to swap stations');
+
+  const existing = await Cabinet.findOne({
+    station_id: station._id,
+    cabinet_id: req.body.cabinet_id.toUpperCase(),
+  });
+  if (existing) throw new ConflictError('Cabinet ID already exists in this station');
+
+  const cabinet = await Cabinet.create({ ...req.body, station_id: station._id });
+  return created(res, cabinet, 'Cabinet added');
+};
+
+// Resolve a cabinet by either its MongoDB _id or its cabinet_id string.
+const resolveCabinet = (stationId, cid) => {
+  const mongoose = require('mongoose');
+  // Guard against malformed station IDs (e.g. stray Postman template braces)
+  if (!mongoose.Types.ObjectId.isValid(stationId)) return Promise.resolve(null);
+  const filter = { station_id: stationId };
+  if (mongoose.Types.ObjectId.isValid(cid) && cid.length === 24) {
+    filter._id = cid;
+  } else {
+    filter.cabinet_id = cid;
+  }
+  return Cabinet.findOne(filter).lean();
+};
+
+const getCabinet = async (req, res) => {
+  const cabinet = await resolveCabinet(req.params.id, req.params.cid);
+  if (!cabinet) throw new NotFoundError('Cabinet not found');
+
+  const { period = '30d' } = req.query;
+
+  try {
+    const { data: detail } = await axios.get(`${config.aggregator.baseUrl}/api/v1/cabinet-detail`, {
+      params: { cabinet_id: cabinet.cabinet_id, period },
+      headers: { 'X-Api-Key': config.aggregator.apiKey },
+      timeout: 10000,
+    });
+    const live = detail.data?.cabinet ?? {};
+    return success(res, {
+      ...cabinet,
+      session_count: live.session_count ?? 0,
+      failed_count: live.failed_count ?? 0,
+      fault_count: live.fault_count ?? 0,
+      uptime_pct: live.uptime_pct ?? null,
+      live_status: live.status ?? 'unknown',
+      last_seen: live.last_seen ?? null,
+      summary: detail.data?.summary ?? {},
+      daily: detail.data?.daily ?? {},
+    });
+  } catch (_) {
+    // aggregator unavailable — return bare cabinet metadata
+    return success(res, cabinet);
+  }
+};
+
+const cabinetCommand = async (req, res) => {
+  const cabinet = await resolveCabinet(req.params.id, req.params.cid);
+  if (!cabinet) throw new NotFoundError('Cabinet not found');
+
+  const { cmd } = req.params;
+  const provider = cabinet.provider;
+
+  if (provider === 'kingbo') {
+    const body = { cabinet_id: cabinet.cabinet_id, ...req.body };
+    // sel_type:1 is always required for reset — default it so callers don't have to
+    if (cmd === 'reset') body.sel_type = body.sel_type ?? 1;
+
+    const { data } = await axios.post(
+      `${config.aggregator.baseUrl}/api/v1/kingbo/commands/${cmd}`,
+      body,
+      {
+        headers: { 'X-Api-Key': config.aggregator.apiKey, 'Content-Type': 'application/json' },
+        timeout: 15000,
+      },
+    );
+    return success(res, data);
+  }
+
+  throw new BadRequestError(`Commands not supported for provider: ${provider}`);
+};
+
+const updateCabinet = async (req, res) => {
+  const existing = await resolveCabinet(req.params.id, req.params.cid);
+  if (!existing) throw new NotFoundError('Cabinet not found');
+  const cabinet = await Cabinet.findByIdAndUpdate(existing._id, req.body, { new: true });
+  return success(res, cabinet, 'Cabinet updated');
+};
+
+const deleteCabinet = async (req, res) => {
+  const existing = await resolveCabinet(req.params.id, req.params.cid);
+  if (!existing) throw new NotFoundError('Cabinet not found');
+  await Cabinet.findByIdAndDelete(existing._id);
+  return noContent(res);
+};
+
+// ── Charge boxes ──────────────────────────────────────────────────────────────
+
+const CHARGEBOX_STATUSES = new Set(['faulted', 'in_use', 'online', 'offline']);
+
+// GET /stations/:id/charge-boxes?period=30d&status=in_use
+const listChargeBoxes = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+  if (station.type !== 'charge') throw new BadRequestError('Charge boxes only belong to charge stations');
+
+  const chargeBoxes = await ChargeBox.find({ station_id: station._id }).sort({ createdAt: -1 }).lean();
+
+  let statsMap = {};
+  if (chargeBoxes.length > 0) {
+    const chargeBoxIds = chargeBoxes.map((c) => c.chargebox_id);
+    const { period = '30d' } = req.query;
+    try {
+      const { data: result } = await axios.get(`${config.aggregator.baseUrl}/api/v1/chargebox-stats`, {
+        params: { chargebox_ids: chargeBoxIds.join(','), period },
+        headers: { 'X-Api-Key': config.aggregator.apiKey },
+        timeout: 8000,
+      });
+      for (const stat of result.data?.chargeboxes ?? []) {
+        statsMap[stat.chargebox_id] = stat;
+      }
+    } catch (_) {
+      // aggregator unavailable — return raw charge box list without stats
+    }
+  }
+
+  let data = chargeBoxes.map((c) => {
+    const stat = statsMap[c.chargebox_id] || {};
+    const sessionCount = stat.session_count ?? 0;
+    const failedCount = stat.failed_count ?? 0;
+    return {
+      ...c,
+      sessions: sessionCount,
+      failed_count: failedCount,
+      kwh: stat.energy_wh != null ? +(stat.energy_wh / 1000).toFixed(1) : 0,
+      uptime_pct: stat.uptime_pct ?? null,
+      fault_rate_pct: sessionCount > 0 ? +((failedCount / sessionCount) * 100).toFixed(1) : null,
+      live_status: stat.status ?? 'unknown',
+      last_seen: stat.last_seen ?? null,
+    };
+  });
+
+  const { status } = req.query;
+  if (status && CHARGEBOX_STATUSES.has(status)) {
+    data = data.filter((c) => c.live_status === status);
+  }
+
+  return success(res, data);
+};
+
+const addChargeBox = async (req, res) => {
+  const station = await Station.findById(req.params.id);
+  if (!station) throw new NotFoundError('Station not found');
+  if (station.type !== 'charge') throw new BadRequestError('Charge boxes can only be added to charge stations');
+
+  const existing = await ChargeBox.findOne({
+    station_id: station._id,
+    chargebox_id: req.body.chargebox_id,
+  });
+  if (existing) throw new ConflictError('Charge box ID already exists in this station');
+
+  const chargeBox = await ChargeBox.create({ ...req.body, station_id: station._id });
+  return created(res, chargeBox, 'Charge box added');
+};
+
+const updateChargeBox = async (req, res) => {
+  const chargeBox = await ChargeBox.findOneAndUpdate(
+    { _id: req.params.cbid, station_id: req.params.id },
+    req.body,
+    { new: true },
+  );
+  if (!chargeBox) throw new NotFoundError('Charge box not found');
+  return success(res, chargeBox, 'Charge box updated');
+};
+
+const deleteChargeBox = async (req, res) => {
+  const chargeBox = await ChargeBox.findOneAndDelete({
+    _id: req.params.cbid,
+    station_id: req.params.id,
+  });
+  if (!chargeBox) throw new NotFoundError('Charge box not found');
+  return noContent(res);
+};
+
+// ── Station analytics + session detail (via aggregator) ──────────────────────
+
+const getStationAnalytics = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+
+  const { period = '7d' } = req.query;
+  const stationMeta = {
+    id: station._id,
+    name: station.name,
+    station_id: station.station_id,
+    type: station.type,
+    status: station.status,
+    location: station.location,
+  };
+
+  if (station.type === 'charge') {
+    const chargeBoxIds = await ChargeBox.find({ station_id: station._id }).distinct('chargebox_id');
+
+    if (!chargeBoxIds.length) {
+      return success(res, {
+        station: stationMeta,
+        chargebox_count: 0,
+        summary: {},
+        daily: { sessions: [], faults: [], success_rate: [], utilization: [] },
+      });
+    }
+
+    const { data: analytics } = await axios.get(`${config.aggregator.baseUrl}/api/v1/chargebox-station-analytics`, {
+      params: { chargebox_ids: chargeBoxIds.join(','), period },
+      headers: { 'X-Api-Key': config.aggregator.apiKey },
+      timeout: 10000,
+    });
+
+    return success(res, {
+      station: stationMeta,
+      chargebox_count: chargeBoxIds.length,
+      summary: analytics.data?.summary ?? {},
+      daily: analytics.data?.daily ?? {},
+    });
+  }
+
+  const cabinetIds = await Cabinet.find({ station_id: station._id }).distinct('cabinet_id');
+
+  if (!cabinetIds.length) {
+    return success(res, {
+      station: stationMeta,
+      cabinet_count: 0,
+      summary: {},
+      daily: { swaps: [], faults: [], success_rate: [], uptime: [] },
+    });
+  }
+
+  const { data: analytics } = await axios.get(`${config.aggregator.baseUrl}/api/v1/station-analytics`, {
+    params: { cabinet_ids: cabinetIds.join(','), period },
+    headers: { 'X-Api-Key': config.aggregator.apiKey },
+    timeout: 10000,
+  });
+
+  return success(res, {
+    station: stationMeta,
+    cabinet_count: cabinetIds.length,
+    summary: analytics.data?.summary ?? {},
+    daily: analytics.data?.daily ?? {},
+  });
+};
+
+const listStationFaults = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+
+  const cabinets = await Cabinet.find({ station_id: station._id }).lean();
+  const cabinetIds = cabinets.map((c) => c.cabinet_id);
+
+  if (cabinetIds.length === 0) {
+    return success(res, { items: [], total: 0, page: 1, limit: 50, pages: 0 });
+  }
+
+  const { page = 1, limit = 50, status = 'all' } = req.query;
+
+  const { data: result } = await axios.get(`${config.aggregator.baseUrl}/api/v1/alarms`, {
+    params: { cabinet_ids: cabinetIds.join(','), page, limit, status },
+    headers: { 'X-Api-Key': config.aggregator.apiKey },
+    timeout: 10000,
+  });
+
+  return success(res, result.data);
+};
+
+const listStationSessions = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+
+  const cabinets = await Cabinet.find({ station_id: station._id }).lean();
+  const cabinetIds = cabinets.map((c) => c.cabinet_id);
+
+  if (cabinetIds.length === 0) {
+    return success(res, { items: [], total: 0, page: 1, limit: 20, pages: 0 });
+  }
+
+  const { page = 1, limit = 20, status } = req.query;
+  const params = { cabinet_ids: cabinetIds.join(','), page, limit };
+  if (status) params.status = status;
+
+  const { data: result } = await axios.get(`${config.aggregator.baseUrl}/api/v1/swaps`, {
+    params,
+    headers: { 'X-Api-Key': config.aggregator.apiKey },
+    timeout: 10000,
+  });
+
+  return success(res, result.data);
+};
+
+const getSwapDetail = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+
+  const { data: event } = await axios.get(
+    `${config.aggregator.baseUrl}/api/v1/swap/${req.params.sessionId}`,
+    {
+      headers: { 'X-Api-Key': config.aggregator.apiKey },
+      timeout: 8000,
+    },
+  );
+
+  return success(res, event.data);
+};
+
+// ── Aggregator proxy ─────────────────────────────────────────────────────────
+
+// Maps superdash provider names to the OEM identifiers used by the aggregator.
+const PROVIDER_TO_OEM = {
+  kingbo: 'kingborh',
+  jinpeng: 'jinpeng',
+};
+
+const listAvailableCabinets = async (req, res) => {
+  const { provider, page = 1, limit = 100 } = req.query;
+
+  const params = { page, limit };
+  if (provider) {
+    const oem = PROVIDER_TO_OEM[provider];
+    if (!oem) throw new BadRequestError(`Unknown provider: ${provider}`);
+    params.oem = oem;
+  }
+
+  const { data } = await axios.get(`${config.aggregator.baseUrl}/api/v1/cabinets`, {
+    params,
+    headers: { 'X-Api-Key': config.aggregator.apiKey },
+    timeout: 8000,
+  });
+
+  return success(res, data);
+};
+
+module.exports = {
+  listStations, stationsSummary, getStation, createStation, updateStation, deleteStation,
+  listCabinets, getCabinet, addCabinet, updateCabinet, deleteCabinet,
+  cabinetCommand,
+  listChargeBoxes, addChargeBox, updateChargeBox, deleteChargeBox,
+  listAvailableCabinets,
+  getStationAnalytics, listStationFaults, listStationSessions, getSwapDetail,
+};

@@ -1,0 +1,410 @@
+'use strict';
+
+const axios = require('axios');
+const config = require('../../config');
+const { success, paginated } = require('../../utils/response');
+const { FleetAsset } = require('../../models/fleet');
+const { AppError } = require('../../utils/errors');
+
+// axios throws on any non-2xx with a generic message ("Request failed with
+// status code 400"), which errorHandler then flattens to a bare 500 — the
+// aggregator's real status and reason (e.g. "refusing to immobilize: asset
+// is currently moving") would otherwise never reach the caller. Rethrows as
+// an AppError carrying the aggregator's actual status/message through.
+const rethrowAggregatorError = (err) => {
+  const status = err.response?.status;
+  const message = err.response?.data?.error?.message ?? err.response?.data?.message ?? err.message;
+  if (status) throw new AppError(message, status);
+  throw err;
+};
+
+const callAggregatorRaw = async (path, params) => {
+  try {
+    const { data } = await axios.get(`${config.aggregator.baseUrl}/api/v1/${path}`, {
+      params,
+      headers: { 'X-Api-Key': config.aggregator.apiKey },
+      timeout: 12000,
+    });
+    return data ?? {};
+  } catch (err) {
+    return rethrowAggregatorError(err);
+  }
+};
+
+const callAggregator = async (path, params) => (await callAggregatorRaw(path, params)).data ?? {};
+
+const callAggregatorPost = async (path) => {
+  try {
+    const { data } = await axios.post(`${config.aggregator.baseUrl}/api/v1/${path}`, null, {
+      headers: { 'X-Api-Key': config.aggregator.apiKey },
+      timeout: 12000,
+    });
+    return data ?? {};
+  } catch (err) {
+    return rethrowAggregatorError(err);
+  }
+};
+
+// GET /trackers/summary
+// Fleet Assets summary stats — purely tracker-level, no vehicle-type split:
+// total tracker count and live status buckets (moving/idle/offline/immobilized).
+// immobilized reflects the last engineStop/engineResume command we issued via
+// postImmobilize/postResume, not a confirmed physical relay state.
+const getTrackerSummary = async (req, res) => {
+  const d = await callAggregator('tracker-stats', {});
+
+  return success(res, {
+    total_assets: d.total_assets ?? 0,
+    moving: d.moving ?? 0,
+    idle: d.idle ?? 0,
+    offline: d.offline ?? 0,
+    immobilized: d.immobilized ?? 0,
+  });
+};
+
+// Derives a single status label from what we actually have: locked (last
+// engineStop/engineResume command issued — see postImmobilize/postResume),
+// online/offline/unknown, and motion. No "charging" — that needs a
+// tracker<->charge-session link we don't have.
+const deriveStatus = (t) => {
+  if (t.locked) return 'immobilized';
+  if (t.status !== 'online') return 'offline';
+  return t.motion ? 'moving' : 'idle';
+};
+
+// GET /trackers?search=&status=&fleet_id=
+// All Assets table — tracker-level data merged with Fleet Asset Module
+// metadata (custom name, driver, vehicle, fleet). asset_type and geofence
+// stay null: no data source exists for either.
+const listTrackers = async (req, res) => {
+  const { search, status: statusFilter, fleet_id: fleetIdFilter } = req.query;
+
+  const d = await callAggregator('trackers', {});
+  const rawTrackers = d.trackers ?? [];
+  const assetIds = rawTrackers.map((t) => t.device_id).filter(Boolean);
+
+  const metaDocs = await FleetAsset.find({ asset_id: { $in: assetIds } })
+    .populate('fleet_id', 'name')
+    .lean();
+  const metaByAssetId = Object.fromEntries(metaDocs.map((m) => [m.asset_id, m]));
+
+  let trackers = rawTrackers.map((t) => {
+    const assetId = t.device_id ?? null;
+    const meta = assetId ? metaByAssetId[assetId] : null;
+    return {
+      asset_id: assetId,
+      asset_name: t.device_name ?? null,
+      asset_type: null,
+      status: deriveStatus(t),
+      battery: t.battery_level ?? null,
+      location:
+        t.latitude != null && t.longitude != null
+          ? { latitude: t.latitude, longitude: t.longitude }
+          : null,
+      last_seen: t.last_seen ?? null,
+      geofence: null,
+      custom_name: meta?.asset_name ?? null,
+      driver: meta?.driver_name ?? null,
+      vehicle_name: meta?.vehicle_name ?? null,
+      internal_asset_id: meta?.internal_asset_id ?? null,
+      fleet_id: meta?.fleet_id?._id?.toString() ?? null,
+      fleet_name: meta?.fleet_id?.name ?? null,
+      maintenance_flagged: meta?.maintenance_flagged ?? false,
+      maintenance_note: meta?.maintenance_note ?? null,
+    };
+  });
+
+  if (statusFilter) trackers = trackers.filter((t) => t.status === statusFilter);
+  if (fleetIdFilter) trackers = trackers.filter((t) => t.fleet_id === fleetIdFilter);
+  if (search) {
+    const term = search.toLowerCase();
+    trackers = trackers.filter((t) => [t.asset_name, t.custom_name, t.driver, t.vehicle_name, t.internal_asset_id]
+      .some((f) => f && f.toLowerCase().includes(term)));
+  }
+
+  return success(res, { trackers, total: trackers.length });
+};
+
+// Always-current header for one tracker — status, location, battery,
+// last-seen, plus Fleet Asset Module metadata (fleet, driver, vehicle,
+// custom name). Merged into getTrackerHistory's response so there's one
+// asset-details endpoint instead of a separate detail + history call.
+// asset_type, vehicle model, and geofence/zone stay null: no data source
+// exists for any of them yet. owner stays null too — there is no
+// user/owner-of-asset concept anywhere in the system yet.
+const buildAssetDetail = async (deviceId, t) => {
+  const assetId = t.device_id ?? deviceId;
+  const meta = await FleetAsset.findOne({ asset_id: assetId }).populate('fleet_id', 'name').lean();
+
+  return {
+    asset_id: t.device_id ?? null,
+    asset_name: t.device_name ?? null,
+    asset_type: null,
+    status: deriveStatus(t),
+    battery: t.battery_level ?? null,
+    location:
+      t.latitude != null && t.longitude != null
+        ? { latitude: t.latitude, longitude: t.longitude }
+        : null,
+    last_seen: t.last_seen ?? null,
+    geofence: null,
+    driver: meta?.driver_name ?? null,
+    vehicle_model: null,
+    custom_name: meta?.asset_name ?? null,
+    vehicle_name: meta?.vehicle_name ?? null,
+    internal_asset_id: meta?.internal_asset_id ?? null,
+    fleet_id: meta?.fleet_id?._id?.toString() ?? null,
+    fleet_name: meta?.fleet_id?.name ?? null,
+    maintenance_flagged: meta?.maintenance_flagged ?? false,
+    maintenance_note: meta?.maintenance_note ?? null,
+    owner: null,
+  };
+};
+
+// PATCH /trackers/:id
+// Edit Asset Details — updates only the Fleet Asset Module's own metadata for
+// this asset_id (custom name, driver, vehicle name, internal ID, and the
+// "Flag for Maintenance" remote action: maintenance_flagged/maintenance_note
+// — app-level bookkeeping, not a device command). The original
+// tracker-reported name/data is never touched here; it always comes live from
+// the aggregator. Upserts because an asset may not have a FleetAsset doc yet
+// (never assigned or edited before).
+const updateTrackerAsset = async (req, res) => {
+  const updates = {};
+  for (const [key, value] of Object.entries(req.body)) {
+    updates[key] = value === '' ? null : value;
+  }
+
+  const doc = await FleetAsset.findOneAndUpdate(
+    { asset_id: req.params.id },
+    { $set: updates },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  );
+
+  return success(res, doc, 'Asset details updated');
+};
+
+// POST /trackers/:id/immobilize
+// Remote Actions: "Immobilize Engine" — sends Traccar's real engineStop
+// command (confirmed supported against this fleet's actual devices via
+// Traccar's own /api/commands/types, not assumed). The aggregator refuses the
+// command outright if the asset's last known state is "moving" — cutting a
+// vehicle's engine while it's being driven is a genuine safety hazard.
+// "locked" in the response reflects the command just issued, not a confirmed
+// physical relay state; Traccar queues the command if the device is offline
+// and doesn't report the relay state back, so "queued" tells you whether
+// that's the case here.
+const postImmobilize = async (req, res) => {
+  const r = await callAggregatorPost(`trackers/${req.params.id}/immobilize`);
+  return success(res, r.data ?? r, 'Immobilize command sent');
+};
+
+// POST /trackers/:id/resume
+// Reverses postImmobilize via Traccar's engineResume command. See
+// postImmobilize for the caveats on command delivery and what "locked"
+// does/doesn't confirm.
+const postResume = async (req, res) => {
+  const r = await callAggregatorPost(`trackers/${req.params.id}/resume`);
+  return success(res, r.data ?? r, 'Resume command sent');
+};
+
+// The always-current asset header (see buildAssetDetail) plus everything the
+// period selector affects: distance travelled, trip count, and a position
+// trace for the map. No online/offline/alarm log here — that's covered by
+// /trackers/:id/timeline. No utilization % or charging-station usage — see
+// the aggregator's store.TrackerHistory for why those aren't included.
+// trip_count comes from the trips endpoint's pagination total (fetched with
+// limit=1 — only the count is needed here, not the trip list itself; use
+// /trackers/:id/trips for that). Shared by getTrackerHistory and
+// getTrackerReport so the report doesn't duplicate this assembly.
+const buildHistoryPayload = async (deviceId, period) => {
+  const [t, h, tripsResp] = await Promise.all([
+    callAggregator(`trackers/${deviceId}`, {}),
+    callAggregator(`trackers/${deviceId}/history`, { period }),
+    callAggregatorRaw(`trackers/${deviceId}/trips`, { period, page: 1, limit: 1 }),
+  ]);
+  const asset = await buildAssetDetail(deviceId, t);
+
+  return {
+    ...asset,
+    device_id: h.device_id ?? deviceId,
+    period,
+    since: h.since ?? null,
+    until: h.until ?? null,
+    distance_km: h.distance_km ?? 0,
+    trip_count: tripsResp.meta?.total ?? 0,
+    trace: h.trace ?? [],
+    trace_truncated: h.trace_truncated ?? false,
+  };
+};
+
+// GET /trackers/:id/history?period=today|7d|30d
+const getTrackerHistory = async (req, res) => {
+  const { period = 'today' } = req.query;
+  return success(res, await buildHistoryPayload(req.params.id, period));
+};
+
+// Shapes one raw aggregator stop (a pause within a trip — motion stopped for
+// at least 5 minutes while ignition stayed on) into the API's shape.
+const shapeStop = (stop) => ({
+  start_time: stop.start_time ?? null,
+  end_time: stop.end_time ?? null,
+  location: { latitude: stop.latitude, longitude: stop.longitude },
+  duration_seconds: stop.duration_seconds ?? 0,
+  status: stop.status ?? null, // "completed" | "in_progress"
+});
+
+// Shapes one raw aggregator trip into the API's trip shape. No route names
+// ("Ojota -> Yaba") — that needs reverse geocoding, a separate integration we
+// don't have; callers get raw start/end coordinates instead. No energy/kWh —
+// none of these Teltonika units report a fuel-level or CAN/OBD SOC attribute,
+// checked against real fleet telemetry.
+const shapeTrip = (trip) => ({
+  start_time: trip.start_time ?? null,
+  end_time: trip.end_time ?? null,
+  start_location: { latitude: trip.start_latitude, longitude: trip.start_longitude },
+  end_location:
+    trip.end_latitude != null && trip.end_longitude != null
+      ? { latitude: trip.end_latitude, longitude: trip.end_longitude }
+      : null,
+  distance_km: trip.distance_km ?? 0,
+  duration_seconds: trip.duration_seconds ?? 0,
+  status: trip.status ?? null, // "completed" | "in_progress" | "closed_incomplete"
+  closed_reason: trip.closed_reason ?? null, // "ignition_off" | "signal_gap"
+  possibly_truncated_start: trip.possibly_truncated_start ?? false,
+  stops: (trip.stops ?? []).map(shapeStop),
+});
+
+// GET /trackers/:id/trips?period=today|7d|30d&page=&limit=
+// Derived trips for one tracker — ignition-based segmentation with a grace
+// period on ignition-off (a driver killing the engine in traffic isn't a trip
+// end) and a signal-gap force-close (a device going dark isn't "still driving").
+// Paginated — a 30d window can add up across many trips.
+const getTrackerTrips = async (req, res) => {
+  const { period = 'today', page, limit } = req.query;
+  const r = await callAggregatorRaw(`trackers/${req.params.id}/trips`, { period, page, limit });
+  const t = r.data ?? {};
+
+  return paginated(
+    res,
+    {
+      device_id: t.device_id ?? req.params.id,
+      period,
+      since: t.since ?? null,
+      until: t.until ?? null,
+      trips: (t.trips ?? []).map(shapeTrip),
+    },
+    { page: r.meta?.page ?? 1, limit: r.meta?.limit ?? 20, total: r.meta?.total ?? 0 }
+  );
+};
+
+// GET /trackers/trips?period=today|7d|30d&asset_id=&page=&limit=
+// Fleet-wide Trip History — same derivation as getTrackerTrips, merged across
+// every tracker and sorted most-recent-first. Each trip is tagged with which
+// asset it belongs to. asset_id accepts one or more comma-separated asset IDs
+// to restrict the view to a subset of assets — forwarded to the aggregator as
+// device_ids so filtering happens before pagination, not after (pagination is
+// in-memory over the full result set on the aggregator side).
+// Paginated for the same reason as getTrackerTrips.
+const getFleetTrips = async (req, res) => {
+  const { period = 'today', asset_id: assetId, page, limit } = req.query;
+  const r = await callAggregatorRaw('tracker-trips', { period, device_ids: assetId, page, limit });
+  const t = r.data ?? {};
+
+  const trips = (t.trips ?? []).map((trip) => ({
+    asset_id: trip.device_id ?? null,
+    asset_name: trip.device_name ?? null,
+    ...shapeTrip(trip),
+  }));
+
+  return paginated(
+    res,
+    { period, since: t.since ?? null, until: t.until ?? null, trips },
+    { page: r.meta?.page ?? 1, limit: r.meta?.limit ?? 20, total: r.meta?.total ?? 0 }
+  );
+};
+
+// Shapes one raw aggregator timeline entry. Shared by getTrackerTimeline and
+// getTrackerReport.
+const shapeTimelineEntry = (e) => ({
+  type: e.type ?? null, // "trip_started" | "stop_started" | "stop_ended" | "trip_completed" | "online" | "offline" | "alarm"
+  timestamp: e.timestamp ?? null,
+  message: e.message ?? null,
+  location:
+    e.latitude != null && e.longitude != null
+      ? { latitude: e.latitude, longitude: e.longitude }
+      : null,
+  distance_km: e.distance_km ?? null, // trip_started (0) and trip_completed only
+  duration_seconds: e.duration_seconds ?? null, // trip_started/stop_started (0), stop_ended, trip_completed
+  status: e.status ?? null, // trip_started/stop_started: "in_progress"; stop_ended/trip_completed: "completed" | "in_progress" | "closed_incomplete"
+});
+
+// GET /trackers/:id/timeline?period=today|7d|30d&page=&limit=
+// Merged activity feed for one tracker — trip start/end markers interleaved
+// with online/offline/alarm events, newest first. No "shift" start/end, no
+// swap stops, no driver names, no named locations — none of that data exists
+// anywhere in the system. See the aggregator's store.GetTrackerTimeline for
+// the full breakdown of what's real vs not.
+const getTrackerTimeline = async (req, res) => {
+  const { period = 'today', page, limit } = req.query;
+  const r = await callAggregatorRaw(`trackers/${req.params.id}/timeline`, { period, page, limit });
+  const t = r.data ?? {};
+
+  return paginated(
+    res,
+    {
+      device_id: t.device_id ?? req.params.id,
+      period,
+      since: t.since ?? null,
+      until: t.until ?? null,
+      entries: (t.entries ?? []).map(shapeTimelineEntry),
+    },
+    { page: r.meta?.page ?? 1, limit: r.meta?.limit ?? 20, total: r.meta?.total ?? 0 }
+  );
+};
+
+// A report is a complete period export, not paginated browsing — but still
+// capped so a pathological period (e.g. a device stuck cycling trips) can't
+// return an unbounded payload. *_truncated below says so explicitly rather
+// than silently dropping data.
+const REPORT_MAX_ITEMS = 1000;
+
+// GET /trackers/:id/report?period=today|7d|30d
+// Remote Actions: "Download Full Report" — one consolidated export: the asset
+// header + period stats (buildHistoryPayload), the full trip list, and the
+// full activity timeline for the period, instead of three separate paginated
+// calls. Building the file itself (PDF/CSV) is left to the frontend; this
+// just assembles the real data behind it.
+const getTrackerReport = async (req, res) => {
+  const { period = 'today' } = req.query;
+  const deviceId = req.params.id;
+
+  const [history, tripsR, timelineR] = await Promise.all([
+    buildHistoryPayload(deviceId, period),
+    callAggregatorRaw(`trackers/${deviceId}/trips`, { period, page: 1, limit: REPORT_MAX_ITEMS }),
+    callAggregatorRaw(`trackers/${deviceId}/timeline`, { period, page: 1, limit: REPORT_MAX_ITEMS }),
+  ]);
+  const trips = (tripsR.data?.trips ?? []).map(shapeTrip);
+  const timeline = (timelineR.data?.entries ?? []).map(shapeTimelineEntry);
+
+  return success(res, {
+    ...history,
+    trips,
+    trips_truncated: (tripsR.meta?.total ?? 0) > trips.length,
+    timeline,
+    timeline_truncated: (timelineR.meta?.total ?? 0) > timeline.length,
+  });
+};
+
+module.exports = {
+  getTrackerSummary,
+  listTrackers,
+  updateTrackerAsset,
+  postImmobilize,
+  postResume,
+  getTrackerHistory,
+  getTrackerReport,
+  getTrackerTrips,
+  getFleetTrips,
+  getTrackerTimeline,
+};
