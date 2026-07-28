@@ -4,6 +4,7 @@ const axios = require('axios');
 const config = require('../../config');
 const { paginated, success } = require('../../utils/response');
 const { NotFoundError, BadRequestError } = require('../../utils/errors');
+const { callAggregatorPost } = require('../../utils/aggregatorClient');
 const { Station, ChargeBox } = require('../../models/station');
 
 // Bluesky charge boxes are never pre-registered — the aggregator learns
@@ -225,14 +226,7 @@ const chargeBoxCommand = async (req, res) => {
     body.id_tag = OPS_ID_TAG;
   }
 
-  const { data } = await axios.post(
-    `${config.aggregator.baseUrl}/api/v1/${chargeBox.provider}/commands/${cmd}`,
-    body,
-    {
-      headers: { 'X-Api-Key': config.aggregator.apiKey, 'Content-Type': 'application/json' },
-      timeout: 15000,
-    },
-  );
+  const data = await callAggregatorPost(`${chargeBox.provider}/commands/${cmd}`, body);
 
   return success(res, data);
 };

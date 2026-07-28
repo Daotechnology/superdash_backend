@@ -1,49 +1,8 @@
 'use strict';
 
-const axios = require('axios');
-const config = require('../../config');
 const { success, paginated } = require('../../utils/response');
 const { FleetAsset } = require('../../models/fleet');
-const { AppError } = require('../../utils/errors');
-
-// axios throws on any non-2xx with a generic message ("Request failed with
-// status code 400"), which errorHandler then flattens to a bare 500 — the
-// aggregator's real status and reason (e.g. "refusing to immobilize: asset
-// is currently moving") would otherwise never reach the caller. Rethrows as
-// an AppError carrying the aggregator's actual status/message through.
-const rethrowAggregatorError = (err) => {
-  const status = err.response?.status;
-  const message = err.response?.data?.error?.message ?? err.response?.data?.message ?? err.message;
-  if (status) throw new AppError(message, status);
-  throw err;
-};
-
-const callAggregatorRaw = async (path, params) => {
-  try {
-    const { data } = await axios.get(`${config.aggregator.baseUrl}/api/v1/${path}`, {
-      params,
-      headers: { 'X-Api-Key': config.aggregator.apiKey },
-      timeout: 12000,
-    });
-    return data ?? {};
-  } catch (err) {
-    return rethrowAggregatorError(err);
-  }
-};
-
-const callAggregator = async (path, params) => (await callAggregatorRaw(path, params)).data ?? {};
-
-const callAggregatorPost = async (path) => {
-  try {
-    const { data } = await axios.post(`${config.aggregator.baseUrl}/api/v1/${path}`, null, {
-      headers: { 'X-Api-Key': config.aggregator.apiKey },
-      timeout: 12000,
-    });
-    return data ?? {};
-  } catch (err) {
-    return rethrowAggregatorError(err);
-  }
-};
+const { callAggregatorRaw, callAggregator, callAggregatorPost } = require('../../utils/aggregatorClient');
 
 // GET /trackers/summary
 // Fleet Assets summary stats — purely tracker-level, no vehicle-type split:
@@ -206,6 +165,66 @@ const postImmobilize = async (req, res) => {
 const postResume = async (req, res) => {
   const r = await callAggregatorPost(`trackers/${req.params.id}/resume`);
   return success(res, r.data ?? r, 'Resume command sent');
+};
+
+// POST /trackers/:id/output — { state: "on"|"off", index? }
+// Remote Actions: "Output Control" — toggles a relay/auxiliary output via
+// Traccar's outputControl command. Since we don't know what's physically
+// wired to a given output on any given vehicle, the aggregator applies the
+// same "refuse if moving" guard as postImmobilize.
+const postOutputControl = async (req, res) => {
+  const r = await callAggregatorPost(`trackers/${req.params.id}/output`, req.body);
+  return success(res, r.data ?? r, 'Output control command sent');
+};
+
+// POST /trackers/:id/position-request
+// Remote Actions: "Position Request" — forces an immediate position fetch
+// (Traccar's positionSingle) instead of waiting for the device's next
+// scheduled report.
+const postPositionRequest = async (req, res) => {
+  const r = await callAggregatorPost(`trackers/${req.params.id}/position-request`);
+  return success(res, r.data ?? r, 'Position request command sent');
+};
+
+// POST /trackers/:id/odometer — { value_km }
+// Remote Actions: "Set/Reset Odometer" — sends Traccar's setOdometer
+// command. Reset is just value_km: 0; there's no separate reset endpoint.
+const postOdometer = async (req, res) => {
+  const r = await callAggregatorPost(`trackers/${req.params.id}/odometer`, req.body);
+  return success(res, r.data ?? r, 'Odometer command sent');
+};
+
+// POST /trackers/:id/alarm/arm
+const postAlarmArm = async (req, res) => {
+  const r = await callAggregatorPost(`trackers/${req.params.id}/alarm/arm`);
+  return success(res, r.data ?? r, 'Alarm arm command sent');
+};
+
+// POST /trackers/:id/alarm/disarm
+// Also serves "silence" — Traccar has no distinct silence command, disarm
+// is the real one.
+const postAlarmDisarm = async (req, res) => {
+  const r = await callAggregatorPost(`trackers/${req.params.id}/alarm/disarm`);
+  return success(res, r.data ?? r, 'Alarm disarm command sent');
+};
+
+// POST /trackers/:id/voice-monitoring
+// Remote Actions: "Voice Monitoring" — Traccar's voiceMonitoring command.
+// Unverified against this fleet's actual device models: two-way audio is
+// unusual for plain GPS trackers, so expect this to fail on hardware that
+// doesn't implement it until a supporting device model is confirmed.
+const postVoiceMonitoring = async (req, res) => {
+  const r = await callAggregatorPost(`trackers/${req.params.id}/voice-monitoring`);
+  return success(res, r.data ?? r, 'Voice monitoring command sent');
+};
+
+// POST /trackers/:id/commands/custom — { data }
+// Remote Actions: "Custom Command" — raw passthrough scoped to Traccar's
+// "custom" command type only, not an arbitrary-type passthrough (that would
+// expose dangerous types like rebootDevice/powerOff unfiltered).
+const postCustomCommand = async (req, res) => {
+  const r = await callAggregatorPost(`trackers/${req.params.id}/commands/custom`, req.body);
+  return success(res, r.data ?? r, 'Custom command sent');
 };
 
 // The always-current asset header (see buildAssetDetail) plus everything the
@@ -402,6 +421,13 @@ module.exports = {
   updateTrackerAsset,
   postImmobilize,
   postResume,
+  postOutputControl,
+  postPositionRequest,
+  postOdometer,
+  postAlarmArm,
+  postAlarmDisarm,
+  postVoiceMonitoring,
+  postCustomCommand,
   getTrackerHistory,
   getTrackerReport,
   getTrackerTrips,

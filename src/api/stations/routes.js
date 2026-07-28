@@ -4,7 +4,6 @@ const { Router } = require('express');
 const {
   listStations, stationsSummary, getStation, createStation, updateStation, deleteStation,
   listCabinets, getCabinet, addCabinet, updateCabinet, deleteCabinet,
-  cabinetCommand,
   listChargeBoxes, addChargeBox, updateChargeBox, deleteChargeBox,
   listAvailableCabinets, getStationAnalytics, listStationFaults, listStationSessions, getSwapDetail,
 } = require('./controller');
@@ -44,7 +43,6 @@ router.post('/:id/cabinets', validate(createCabinetSchema), addCabinet);
 router.get('/:id/cabinets/:cid', getCabinet);
 router.put('/:id/cabinets/:cid', validate(updateCabinetSchema), updateCabinet);
 router.delete('/:id/cabinets/:cid', deleteCabinet);
-router.post('/:id/cabinets/:cid/commands/:cmd', cabinetCommand);
 
 // Charge boxes (charge stations)
 router.get('/:id/charge-boxes', listChargeBoxes);

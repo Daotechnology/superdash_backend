@@ -394,32 +394,6 @@ const getCabinet = async (req, res) => {
   }
 };
 
-const cabinetCommand = async (req, res) => {
-  const cabinet = await resolveCabinet(req.params.id, req.params.cid);
-  if (!cabinet) throw new NotFoundError('Cabinet not found');
-
-  const { cmd } = req.params;
-  const provider = cabinet.provider;
-
-  if (provider === 'kingbo') {
-    const body = { cabinet_id: cabinet.cabinet_id, ...req.body };
-    // sel_type:1 is always required for reset — default it so callers don't have to
-    if (cmd === 'reset') body.sel_type = body.sel_type ?? 1;
-
-    const { data } = await axios.post(
-      `${config.aggregator.baseUrl}/api/v1/kingbo/commands/${cmd}`,
-      body,
-      {
-        headers: { 'X-Api-Key': config.aggregator.apiKey, 'Content-Type': 'application/json' },
-        timeout: 15000,
-      },
-    );
-    return success(res, data);
-  }
-
-  throw new BadRequestError(`Commands not supported for provider: ${provider}`);
-};
-
 const updateCabinet = async (req, res) => {
   const existing = await resolveCabinet(req.params.id, req.params.cid);
   if (!existing) throw new NotFoundError('Cabinet not found');
@@ -680,7 +654,6 @@ const listAvailableCabinets = async (req, res) => {
 module.exports = {
   listStations, stationsSummary, getStation, createStation, updateStation, deleteStation,
   listCabinets, getCabinet, addCabinet, updateCabinet, deleteCabinet,
-  cabinetCommand,
   listChargeBoxes, addChargeBox, updateChargeBox, deleteChargeBox,
   listAvailableCabinets,
   getStationAnalytics, listStationFaults, listStationSessions, getSwapDetail,

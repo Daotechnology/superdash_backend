@@ -25,6 +25,19 @@ const fetchCabinetSlots = async (cabinetId) => {
   }
 };
 
+// Fetch { stationId, oem } for a batch of cabinet_id strings, keyed by cabinet_id.
+// stationId is Station's human-readable code (Station.station_id), not the Mongo _id.
+const fetchCabinetMeta = async (cabinetIds) => {
+  const ids = [...new Set(cabinetIds.filter(Boolean))];
+  if (ids.length === 0) return new Map();
+  const cabinets = await Cabinet.find({ cabinet_id: { $in: ids } })
+    .populate('station_id', 'station_id')
+    .lean();
+  return new Map(
+    cabinets.map((c) => [c.cabinet_id, { stationId: c.station_id?.station_id ?? null, oem: c.provider ?? null }])
+  );
+};
+
 // Convert aggregator slot status string → superdash battery status label.
 // soc=0 means "no data" (not genuinely empty), so only flag critical if soc is >0 and <10.
 const slotStatusLabel = (status, soc) => {
@@ -42,9 +55,17 @@ const formatSlot = (slot, fault = null) => ({
   soh: null,
   fault_reason: fault?.reason ?? null,
   fault_advice: fault?.advice ?? null,
-  cabinet_id: slot.cabinet_id,
   slot_no: slot.slot_no,
   last_seen: slot.updated_at,
+});
+
+// Attach cabinet/station identity to a battery item — used only when a response
+// spans multiple cabinets, so each item must carry its own cabinet reference.
+const withCabinetFields = (item, cabinetId, meta = {}) => ({
+  ...item,
+  cabinet_id: cabinetId,
+  station_id: meta.stationId ?? null,
+  oem: meta.oem ?? null,
 });
 
 // Derive status label from raw battery fields
@@ -368,7 +389,6 @@ const formatBattery = (b, soh = null, fault = null) => ({
   soh,
   fault_reason: fault?.reason ?? null,
   fault_advice: fault?.advice ?? null,
-  cabinet_id: b.cabinetId,
   slot_no: b.slotNo,
   last_seen: b.lastUpdate,
 });
@@ -390,8 +410,8 @@ const listBatteries = async (req, res) => {
   const { cabinet_id, status, view = 'current', page = 1, limit = 20 } = req.query;
 
   if (cabinet_id && view === 'current') {
-    // Run KingborhBattery lookup and aggregator slot fetch in parallel.
-    const [kbBatteries, aggSlots] = await Promise.all([
+    // Run KingborhBattery lookup, aggregator slot fetch, and cabinet/station lookup in parallel.
+    const [kbBatteries, aggSlots, cabinetMetaMap] = await Promise.all([
       KingborhBattery.aggregate([
         { $match: { cabinetId: cabinet_id } },
         { $sort: { lastUpdate: -1 } },
@@ -400,7 +420,10 @@ const listBatteries = async (req, res) => {
         { $sort: { slotNo: 1 } },
       ]),
       fetchCabinetSlots(cabinet_id),
+      fetchCabinetMeta([cabinet_id]),
     ]);
+    const meta = cabinetMetaMap.get(cabinet_id) ?? {};
+    const cabinet = { cabinet_id, station_id: meta.stationId ?? null, oem: meta.oem ?? null };
 
     if (kbBatteries.length > 0) {
       let batteries;
@@ -420,7 +443,7 @@ const listBatteries = async (req, res) => {
 
         batteries = aggSlots.map((slot) => {
           if (slot.status === 'empty' || !slot.battery_no) {
-            return { battery_id: null, status: 'empty', soc: null, soh: null, fault_reason: null, cabinet_id, slot_no: slot.slot_no, last_seen: slot.updated_at };
+            return { battery_id: null, status: 'empty', soc: null, soh: null, fault_reason: null, slot_no: slot.slot_no, last_seen: slot.updated_at };
           }
           const occIdx = occupiedAgg.findIndex((s) => s.slot_no === slot.slot_no);
           const soh = sohs[occIdx] ?? null;
@@ -428,7 +451,7 @@ const listBatteries = async (req, res) => {
           const kb = kbByBatteryId.get(slot.battery_no);
           if (kb) {
             const kbStatus = batteryStatusLabel(kb.batteryStatus, kb.soc);
-            return { ...formatBattery(kb, soh, diagnoseFault(kbStatus, buildBmsForDiag(kb, bms), parseCellVoltages(kb.cellsV), kb.soc)), slot_no: slot.slot_no, cabinet_id };
+            return { ...formatBattery(kb, soh, diagnoseFault(kbStatus, buildBmsForDiag(kb, bms), parseCellVoltages(kb.cellsV), kb.soc)), slot_no: slot.slot_no };
           }
           const slotStatus = slotStatusLabel(slot.status, slot.soc);
           return { ...formatSlot(slot, diagnoseFault(slotStatus, bms, [], slot.soc > 0 ? slot.soc : null)), soh };
@@ -450,7 +473,7 @@ const listBatteries = async (req, res) => {
 
       if (status === 'faulty') batteries = batteries.filter((b) => b.status === 'faulty');
 
-      return success(res, { batteries, total: batteries.length, view: 'current' });
+      return success(res, { cabinet, batteries, total: batteries.length, view: 'current' });
     }
 
     if (aggSlots.length > 0) {
@@ -459,7 +482,7 @@ const listBatteries = async (req, res) => {
       let slots = status === 'faulty'
         ? aggSlots.filter((s) => s.status === 'fault')
         : aggSlots;
-      return success(res, { batteries: slots.map(formatSlot), total: slots.length, view: 'current' });
+      return success(res, { cabinet, batteries: slots.map((s) => formatSlot(s)), total: slots.length, view: 'current' });
     }
     // No data at all — fall through to general path.
   }
@@ -492,11 +515,18 @@ const listBatteries = async (req, res) => {
     const caps = verifiedBms.map((r) => (r?.cap > 0 ? r.cap : 0));
     const maxCap = Math.max(0, ...caps);
     const sohs = caps.map((cap) => (maxCap > 0 && cap > 0 ? Math.min(100, Math.round((cap / maxCap) * 100)) : null));
+    const cabinetMetaMap = await fetchCabinetMeta(batteries.map((b) => b.cabinetId));
+    // A single cabinet_id filter → hoist cabinet identity to a shared top-level object.
+    // Otherwise (fleet-wide query) results span multiple cabinets, so each item keeps its own.
+    const cabinetMeta = cabinetMetaMap.get(cabinet_id) ?? {};
+    const cabinet = cabinet_id ? { cabinet_id, station_id: cabinetMeta.stationId ?? null, oem: cabinetMeta.oem ?? null } : null;
 
     return success(res, {
+      ...(cabinet ? { cabinet } : {}),
       batteries: batteries.map((b, i) => {
         const kbStatus = batteryStatusLabel(b.batteryStatus, b.soc);
-        return formatBattery(b, sohs[i], diagnoseFault(kbStatus, buildBmsForDiag(b, verifiedBms[i]), parseCellVoltages(b.cellsV), b.soc));
+        const item = formatBattery(b, sohs[i], diagnoseFault(kbStatus, buildBmsForDiag(b, verifiedBms[i]), parseCellVoltages(b.cellsV), b.soc));
+        return cabinet ? item : withCabinetFields(item, b.cabinetId, cabinetMetaMap.get(b.cabinetId));
       }),
       total: batteries.length,
       view: 'current',
@@ -509,9 +539,15 @@ const listBatteries = async (req, res) => {
     KingborhBattery.find(filter).sort({ lastUpdate: -1 }).skip(skip).limit(parseInt(limit)).lean(),
     KingborhBattery.countDocuments(filter),
   ]);
+  const cabinetMetaMap = await fetchCabinetMeta(batteries.map((b) => b.cabinetId));
+  const cabinet = cabinet_id ? { cabinet_id, station_id: cabinetMetaMap.get(cabinet_id)?.stationId ?? null, oem: cabinetMetaMap.get(cabinet_id)?.oem ?? null } : null;
 
   return success(res, {
-    batteries: batteries.map(formatBattery),
+    ...(cabinet ? { cabinet } : {}),
+    batteries: batteries.map((b) => {
+      const item = formatBattery(b, null, null);
+      return cabinet ? item : withCabinetFields(item, b.cabinetId, cabinetMetaMap.get(b.cabinetId));
+    }),
     total,
     page: parseInt(page),
     limit: parseInt(limit),
