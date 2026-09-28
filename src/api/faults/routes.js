@@ -2,11 +2,11 @@
 
 const { Router } = require('express');
 const { getFaultSummary, listFaults, getFaultDetail } = require('./controller');
-const { authenticate } = require('../../middlewares/auth');
+const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, requirePermission('faults:manage'));
 
 router.get('/summary', getFaultSummary);
 router.get('/:faultId', getFaultDetail);

@@ -13,11 +13,23 @@ const trackerRoutes = require('./trackers/routes');
 const fleetRoutes = require('./fleets/routes');
 const geofenceRoutes = require('./geofences/routes');
 const notificationRoutes = require('./notifications/routes');
+const ocppLogRoutes = require('./ocpp-logs/routes');
+const maintenanceRoutes = require('./maintenance/routes');
+const userRoutes = require('./users/routes');
+const roleRoutes = require('./roles/routes');
+const performanceRoutes = require('./performance/routes');
+const dashboardRoutes = require('./dashboard/routes');
+const sessionRoutes = require('./sessions/routes');
+// TEMPORARY — Independence Day campaign (October 2026). Delete this line and
+// src/api/promo/ + src/models/promoSignup.js to remove the feature entirely.
+const promoRoutes = require('./promo/routes');
 
 const router = Router();
 
 router.use('/auth', authRoutes);
 router.use('/admin', adminRoutes);
+router.use('/users', userRoutes);
+router.use('/roles', roleRoutes);
 router.use('/stations', stationRoutes);
 router.use('/swap-boxes', swapBoxRoutes);
 router.use('/charge-boxes', chargeBoxRoutes);
@@ -28,5 +40,11 @@ router.use('/trackers', trackerRoutes);
 router.use('/fleets', fleetRoutes);
 router.use('/geofences', geofenceRoutes);
 router.use('/notifications', notificationRoutes);
+router.use('/ocpp-logs', ocppLogRoutes);
+router.use('/maintenance', maintenanceRoutes);
+router.use('/performance', performanceRoutes);
+router.use('/dashboard', dashboardRoutes);
+router.use('/sessions', sessionRoutes);
+router.use('/promo', promoRoutes); // TEMPORARY — campaign, see above
 
 module.exports = router;

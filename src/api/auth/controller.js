@@ -6,6 +6,7 @@ const config = require('../../config');
 const userModel = require('../../models/user');
 const { BadRequestError, UnauthorizedError, NotFoundError } = require('../../utils/errors');
 const { success, created } = require('../../utils/response');
+const { recordAudit } = require('../../services/audit');
 
 const SALT_ROUNDS = 12;
 
@@ -13,15 +14,28 @@ const sanitize = (user) => ({
   id: user._id,
   email: user.email,
   name: user.name,
-  role: user.role,
+  role: user.role_id ? { id: user.role_id._id, name: user.role_id.name } : null,
+  regions: user.regions ?? [],
   status: user.status,
   createdAt: user.createdAt,
 });
 
+// Permissions ride in the JWT itself — see middlewares/auth.js's
+// requirePermission — so a role's permission list only takes effect for a
+// user on their next login, not mid-session.
 const signToken = (user) =>
-  jwt.sign({ id: user._id, email: user.email, role: user.role }, config.jwt.secret, {
-    expiresIn: config.jwt.expiresIn,
-  });
+  jwt.sign(
+    {
+      id: user._id,
+      email: user.email,
+      name: user.name,
+      role_id: user.role_id._id,
+      role_name: user.role_id.name,
+      permissions: user.role_id.permissions,
+    },
+    config.jwt.secret,
+    { expiresIn: config.jwt.expiresIn },
+  );
 
 const signup = async (req, res) => {
   const { email, password, name } = req.body;
@@ -54,6 +68,15 @@ const login = async (req, res) => {
   if (!valid) {
     throw new UnauthorizedError('Invalid email or password');
   }
+
+  await userModel.recordLogin(user._id);
+  recordAudit({
+    actor: { id: user._id, name: user.name, email: user.email },
+    action: 'user.login',
+    targetType: 'user',
+    targetId: user._id,
+    targetLabel: user.email,
+  });
 
   const token = signToken(user);
   return success(res, { token, user: sanitize(user) }, 'Login successful');

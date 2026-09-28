@@ -1,43 +1,9 @@
 'use strict';
 
-const axios = require('axios');
-const config = require('../../config');
 const { Fleet, FleetAsset } = require('../../models/fleet');
 const { NotFoundError, ConflictError } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
-
-const callAggregator = async (path, params) => {
-  const { data } = await axios.get(`${config.aggregator.baseUrl}/api/v1/${path}`, {
-    params,
-    headers: { 'X-Api-Key': config.aggregator.apiKey },
-    timeout: 12000,
-  });
-  return (data ?? {}).data ?? {};
-};
-
-// Mirrors trackers/controller.js's deriveStatus — locked is always false today
-// (no remote-lock command exists), so "immobilized" never fires yet.
-const deriveStatus = (t) => {
-  if (t.locked) return 'immobilized';
-  if (t.status !== 'online') return 'offline';
-  return t.motion ? 'moving' : 'idle';
-};
-
-// Fetches every tracker from the aggregator, shaped to asset_id/asset_name/status.
-const fetchAllTrackers = async () => {
-  const d = await callAggregator('trackers', {});
-  return (d.trackers ?? []).map((t) => ({
-    asset_id: t.device_id ?? null,
-    asset_name: t.device_name ?? null,
-    status: deriveStatus(t),
-    battery: t.battery_level ?? null,
-    location:
-      t.latitude != null && t.longitude != null
-        ? { latitude: t.latitude, longitude: t.longitude }
-        : null,
-    last_seen: t.last_seen ?? null,
-  }));
-};
+const { fetchAllTrackers } = require('../../services/trackerFeed');
 
 // ── Fleets ───────────────────────────────────────────────────────────────────
 

@@ -14,6 +14,14 @@ services:
       - default
       - aggregator_net
     restart: unless-stopped
+    # See qoray-agregator/docker-compose.yml's identical block — an
+    # unbounded container log was a real contributor to filling the host
+    # disk to 100% on 2026-08-07, which took Traccar down for a week.
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
 
 networks:
   aggregator_net:

@@ -11,16 +11,21 @@ const {
   createGeofenceSchema, updateGeofenceSchema, assignAssetsSchema,
 } = require('./schema');
 const { validate } = require('../../middlewares/validate');
-const { authenticate } = require('../../middlewares/auth');
+const { authenticate, adminApiKey, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate);
+// Gated by X-Admin-Key instead of a user JWT — this is meant to be called by
+// a scheduled job (cron, every 5 min) with no browser session, so it must
+// come before the router-wide authenticate() below or every call would need
+// a real (expiring) user token.
+router.post('/check-breaches', adminApiKey, checkBreaches);
+
+router.use(authenticate, requirePermission('geofences:manage'));
 
 // Static routes — must come before "/:id"
 router.get('/summary', getGeofenceSummary);
 router.get('/breaches', listBreaches);
-router.post('/check-breaches', checkBreaches);
 router.get('/assets/:assetId', getAssetGeofences);
 
 router.get('/', listGeofences);

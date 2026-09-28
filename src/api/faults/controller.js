@@ -3,7 +3,7 @@
 const axios = require('axios');
 const config = require('../../config');
 const { success } = require('../../utils/response');
-const { Cabinet } = require('../../models/station');
+const { Cabinet, ChargeBox } = require('../../models/station');
 
 const CATEGORY_LABELS = {
   connectivity: 'Connectivity',
@@ -15,6 +15,18 @@ const CATEGORY_LABELS = {
   hardware: 'Hardware',
   power: 'Power (NEPA)',
 };
+
+// Every OEM adapter that can raise a fault. "Others" (below) covers faults
+// with no oem at all — internal/system faults like a dead-lettered webhook
+// delivery, not tied to any specific device adapter.
+const OEM_LABELS = {
+  kingborh: 'Kingbo',
+  jinpeng: 'Jinpeng',
+  bluesky: 'Bluesky',
+  infypower: 'InfyPower',
+  teltonika: 'Trackers',
+};
+const KNOWN_OEMS = Object.keys(OEM_LABELS);
 
 const buildPeriodParams = (period = '7d') => {
   const now = new Date();
@@ -39,13 +51,26 @@ const callAggregator = async (path, params) => {
   return data?.data ?? {};
 };
 
-// Build a deviceId → { station_name, cabinet_name } lookup from the Cabinet collection
+// Build a deviceId → { station_name, cabinet_name } lookup from both the
+// Cabinet and ChargeBox collections — a fault's device_id can be either
+// (Kingborh/Jinpeng swap cabinets or Infypower/Bluesky charge boxes), and
+// until now only Cabinet was checked, so a charge-box fault never resolved
+// to a station name at all. chargebox_id is deliberately NOT uppercased
+// (case-sensitive — must match the aggregator's charge_point_id byte-for-
+// byte), unlike cabinet_id, so each query uses its own casing.
 const buildStationMap = async (deviceIds) => {
   if (!deviceIds.length) return {};
-  const cabinets = await Cabinet.find(
-    { cabinet_id: { $in: deviceIds.map((id) => id.toUpperCase()) } },
-    { cabinet_id: 1, name: 1, station_id: 1 },
-  ).populate('station_id', 'name');
+
+  const [cabinets, chargeBoxes] = await Promise.all([
+    Cabinet.find(
+      { cabinet_id: { $in: deviceIds.map((id) => id.toUpperCase()) } },
+      { cabinet_id: 1, name: 1, station_id: 1 },
+    ).populate('station_id', 'name'),
+    ChargeBox.find(
+      { chargebox_id: { $in: deviceIds } },
+      { chargebox_id: 1, name: 1, station_id: 1 },
+    ).populate('station_id', 'name'),
+  ]);
 
   const map = {};
   for (const cab of cabinets) {
@@ -54,7 +79,51 @@ const buildStationMap = async (deviceIds) => {
       cabinet_name: cab.name ?? null,
     };
   }
+  for (const cb of chargeBoxes) {
+    // Keyed uppercase to match how callers look this map up
+    // (stationMap[device_id.toUpperCase()]) — a convention that exists
+    // because Cabinet always stores cabinet_id uppercase. The ChargeBox
+    // *query* above stays case-sensitive (chargebox_id isn't normalized in
+    // storage), only this map's key is normalized to keep both branches
+    // reachable through the same lookup convention.
+    map[cb.chargebox_id.toUpperCase()] = {
+      station_name: cb.station_id?.name ?? null,
+      cabinet_name: cb.name ?? null,
+    };
+  }
   return map;
+};
+
+// Fault counts per OEM adapter for the "Fault Categories" card, for the given
+// window. The aggregator has no group-by-oem aggregation, so this fans out
+// lightweight count-only calls (limit=1 — only the `total` from
+// fault-list's CountDocuments is used, same cost as a single count query)
+// to the existing per-OEM oem= filter, one per known adapter plus one
+// unfiltered call for the grand total. "Others" is derived by subtraction
+// (grand total − sum of named OEMs) rather than a direct query, since the
+// aggregator's oem filter has no way to ask for "faults with no oem set" —
+// an empty oem param there means "don't filter by oem" (all faults), not
+// "give me the unset ones".
+//
+// Always computed across every OEM regardless of any ?oem= filter elsewhere
+// on the summary request — this breakdown answers "how many per adapter",
+// not "show me just this adapter's total".
+const getOemBreakdown = async (since, until) => {
+  const [grandTotalResp, ...oemResps] = await Promise.all([
+    callAggregator('fault-list', { since, until, limit: 1 }),
+    ...KNOWN_OEMS.map((oem) => callAggregator('fault-list', { oem, since, until, limit: 1 })),
+  ]);
+
+  const named = KNOWN_OEMS.map((oem, i) => ({
+    oem,
+    label: OEM_LABELS[oem],
+    count: oemResps[i].total ?? 0,
+  }));
+
+  const namedTotal = named.reduce((sum, c) => sum + c.count, 0);
+  const othersCount = Math.max((grandTotalResp.total ?? 0) - namedTotal, 0);
+
+  return [...named, { oem: null, label: 'Others', count: othersCount }];
 };
 
 // GET /faults/summary?period=7d&oem=kingborh
@@ -65,7 +134,10 @@ const getFaultSummary = async (req, res) => {
     ? { since: rawSince, until: rawUntil || new Date().toISOString(), days: null }
     : buildPeriodParams(period);
 
-  const d = await callAggregator('fault-summary', { since, until, oem });
+  const [d, oemBreakdown] = await Promise.all([
+    callAggregator('fault-summary', { since, until, oem }),
+    getOemBreakdown(since, until),
+  ]);
 
   const totalDelta = d.total_faults - (d.prev_total_faults ?? 0);
   const resolvedDelta = d.resolved - (d.prev_resolved ?? 0);
@@ -92,6 +164,7 @@ const getFaultSummary = async (req, res) => {
     avg_mttr_hours: d.avg_mttr_hours ?? null,
     mttr_delta: mttrDelta,
     categories,
+    oem_breakdown: oemBreakdown,
     daily: d.daily ?? [],
     prev_daily: d.prev_daily ?? [],
     period_days: days,
@@ -185,4 +258,6 @@ const getFaultDetail = async (req, res) => {
   });
 };
 
-module.exports = { getFaultSummary, listFaults, getFaultDetail };
+module.exports = {
+  getFaultSummary, listFaults, getFaultDetail, buildStationMap,
+};

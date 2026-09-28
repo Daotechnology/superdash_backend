@@ -5,11 +5,11 @@ const {
   listChargeBoxes, getChargeBox, getChargeBoxSummary,
   chargeBoxCommand, listChargeSessions, getChargeSessionDetail,
 } = require('./controller');
-const { authenticate } = require('../../middlewares/auth');
+const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, requirePermission('charge_boxes:manage'));
 
 // Static routes must come before /:cbid.
 router.get('/summary', getChargeBoxSummary);

@@ -9,11 +9,11 @@ const {
   createFleetSchema, updateFleetSchema, assignAssetsSchema,
 } = require('./schema');
 const { validate } = require('../../middlewares/validate');
-const { authenticate } = require('../../middlewares/auth');
+const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, requirePermission('fleets:manage'));
 
 // Static routes — must come before "/:id"
 router.get('/unassigned-assets', listUnassignedAssets);

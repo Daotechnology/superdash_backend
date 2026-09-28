@@ -6,6 +6,7 @@ const { NotFoundError, BadRequestError, ConflictError } = require('../../utils/e
 const { success, created, noContent } = require('../../utils/response');
 const { geocode } = require('../../utils/geocoder');
 const config = require('../../config');
+const { ensureMaintenanceTask } = require('../../services/maintenanceLink');
 
 // ── Station ID generator ─────────────────────────────────────────────────────
 // Produces human-readable IDs like IKEJ-SW-001, LAGI-CH-003
@@ -245,18 +246,36 @@ const getStation = async (req, res) => {
   return success(res, { ...station, cabinets, charge_boxes: chargeBoxes });
 };
 
+// Fills in a location's coordinates from its address.
+//
+// Geocoding is the ONLY way a station can get coordinates: schema.js doesn't
+// accept latitude/longitude and validate() strips unknown keys, so a client
+// cannot supply them directly. An address that never resolves leaves the
+// station off the map permanently — it's counted in /dashboard/overview but
+// absent from /dashboard/assets, which reports it under `without_position`.
+//
+// `existing` is merged in first so a PATCH carrying only part of a location
+// (just the state, say) doesn't wipe the address or coordinates it omitted,
+// and so a station whose address was stored before it could be geocoded gets
+// resolved on the next edit rather than staying pinless forever.
+//
+// Failure stays non-fatal: the station still saves, just without a position.
+const withCoordinates = async (incoming, existing = {}) => {
+  const merged = { ...existing, ...(incoming ?? {}) };
+  if (!merged.address) return merged;
+
+  const hasCoords = typeof merged.latitude === 'number' && typeof merged.longitude === 'number';
+  if (hasCoords && merged.address === existing.address) return merged;
+
+  const coords = await geocode(merged.address);
+  return coords ? { ...merged, ...coords } : merged;
+};
+
 const createStation = async (req, res) => {
   const body = { ...req.body };
 
   body.station_id = await generateStationId(body.name, body.type);
-
-  // auto-geocode address → coordinates
-  if (body.location?.address) {
-    const coords = await geocode(body.location.address);
-    if (coords) {
-      body.location = { ...body.location, ...coords };
-    }
-  }
+  body.location = await withCoordinates(body.location);
 
   const station = await Station.create(body);
   return created(res, station, 'Station created');
@@ -265,16 +284,21 @@ const createStation = async (req, res) => {
 const updateStation = async (req, res) => {
   const body = { ...req.body };
 
-  // re-geocode if address changed
-  if (body.location?.address) {
-    const coords = await geocode(body.location.address);
-    if (coords) {
-      body.location = { ...body.location, ...coords };
-    }
-  }
+  const before = await Station.findById(req.params.id).lean();
+  if (!before) throw new NotFoundError('Station not found');
+
+  // Runs on every edit, not just ones that carry an address — that's what
+  // lets an already-stored address finally resolve to coordinates.
+  body.location = await withCoordinates(body.location, before.location);
 
   const station = await Station.findByIdAndUpdate(req.params.id, body, { new: true });
-  if (!station) throw new NotFoundError('Station not found');
+
+  // Newly flagged for maintenance — auto-create a task so it's tracked
+  // (see services/maintenanceLink; the task's completion reverts this).
+  if (body.status === 'maintenance' && before.status !== 'maintenance') {
+    await ensureMaintenanceTask({ assetLabel: station.name, stationId: station._id });
+  }
+
   return success(res, station, 'Station updated');
 };
 
@@ -398,6 +422,15 @@ const updateCabinet = async (req, res) => {
   const existing = await resolveCabinet(req.params.id, req.params.cid);
   if (!existing) throw new NotFoundError('Cabinet not found');
   const cabinet = await Cabinet.findByIdAndUpdate(existing._id, req.body, { new: true });
+
+  if (req.body.status === 'maintenance' && existing.status !== 'maintenance') {
+    await ensureMaintenanceTask({
+      assetLabel: cabinet.name,
+      stationId: cabinet.station_id,
+      cabinetId: cabinet._id,
+    });
+  }
+
   return success(res, cabinet, 'Cabinet updated');
 };
 
@@ -478,12 +511,23 @@ const addChargeBox = async (req, res) => {
 };
 
 const updateChargeBox = async (req, res) => {
+  const before = await ChargeBox.findOne({ _id: req.params.cbid, station_id: req.params.id });
+  if (!before) throw new NotFoundError('Charge box not found');
+
   const chargeBox = await ChargeBox.findOneAndUpdate(
     { _id: req.params.cbid, station_id: req.params.id },
     req.body,
     { new: true },
   );
-  if (!chargeBox) throw new NotFoundError('Charge box not found');
+
+  if (req.body.status === 'maintenance' && before.status !== 'maintenance') {
+    await ensureMaintenanceTask({
+      assetLabel: chargeBox.name,
+      stationId: chargeBox.station_id,
+      chargeBoxId: chargeBox._id,
+    });
+  }
+
   return success(res, chargeBox, 'Charge box updated');
 };
 

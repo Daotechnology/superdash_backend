@@ -2,11 +2,11 @@
 
 const { Router } = require('express');
 const { cabinetCommand } = require('./controller');
-const { authenticate } = require('../../middlewares/auth');
+const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, requirePermission('cabinets:manage'));
 
 router.post('/:cid/commands/:cmd', cabinetCommand);
 

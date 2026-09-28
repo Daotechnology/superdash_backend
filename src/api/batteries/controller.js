@@ -260,7 +260,12 @@ const getBatteryDetail = async (req, res) => {
     ]);
     // Guard against stale slot: only use BMS reading if it confirms the same battery.
     const bms = bmsRaw && (!bmsRaw.battery_id || bmsRaw.battery_id === batteryId) ? bmsRaw : null;
-    const slotCellVoltages = Array.isArray(bms?.cell_voltages) ? bms.cell_voltages : [];
+    // Same priority order as voltage/current/temp below: Kingborh's live BMS
+    // query first, falling back to the aggregator's slot data (real per-cell
+    // voltages Jinpeng reports — see jinpeng/mapper.go).
+    const slotCellVoltages = Array.isArray(bms?.cell_voltages)
+      ? bms.cell_voltages
+      : Array.isArray(slot.cell_voltages) ? slot.cell_voltages : [];
     const slotStatus = slotStatusLabel(slot.status, slot.soc);
     const slotFault = diagnoseFault(slotStatus, bms, slotCellVoltages, slot.soc > 0 ? slot.soc : null);
     return success(res, {
@@ -268,10 +273,16 @@ const getBatteryDetail = async (req, res) => {
       status: slotStatus,
       battery_status_code: null,
       soc: slot.soc > 0 ? slot.soc : 0,
-      voltage_mv: bms?.voltage_v != null ? Math.round(bms.voltage_v * 1000) : null,
-      current_ma: null,
+      // bms (Kingborh's live BMS query) takes priority when present, same as
+      // before. Falls back to the aggregator's slot data — real voltage/
+      // current/temperature Jinpeng already reports per-slot (see
+      // jinpeng/mapper.go), previously discarded before it ever reached here.
+      // Jinpeng reports one box-level temperature, not separate cell/shell
+      // readings, so it maps to shell_temp_c; cell_temp_c stays bms-only.
+      voltage_mv: bms?.voltage_v != null ? Math.round(bms.voltage_v * 1000) : slot.voltage_mv ?? null,
+      current_ma: slot.current_ma ?? null,
       cell_temp_c: bms?.t1 ?? null,
-      shell_temp_c: bms?.t2 ?? null,
+      shell_temp_c: bms?.t2 ?? slot.temp_c ?? null,
       cell_voltages: slotCellVoltages,
       power_status: slot.status === 'charging' ? 'charging' : slot.status === 'full' ? 'idle' : null,
       cycles_used: cyclesUsed ?? null,

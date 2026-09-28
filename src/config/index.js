@@ -25,9 +25,30 @@ const schema = Joi.object({
   ADMIN_API_KEY: Joi.string().min(16).required(),
 
   MAPS_API_KEY: Joi.string().required(),
+  // ISO 3166-1 alpha-2 country to confine geocoding to. Without it, place
+  // names that exist in more than one country resolve to the wrong one —
+  // "Marina, Lagos" returns Lagos, Portugal rather than Lagos, Nigeria.
+  MAPS_COUNTRY_CODE: Joi.string().lowercase().length(2).default('ng'),
 
   AGGREGATOR_BASE_URL: Joi.string().uri().required(),
   AGGREGATOR_API_KEY: Joi.string().min(16).required(),
+
+  // Optional — email sending is a best-effort side effect (see
+  // services/email.js), never a startup requirement. Unset means emails are
+  // skipped with a warning log instead of failing the request that
+  // triggered them.
+  MAILGUN_API_KEY: Joi.string().allow('').default(''),
+  MAILGUN_DOMAIN_NAME: Joi.string().allow('').default(''),
+  MAILGUN_FROM: Joi.string().allow('').default(''),
+
+  // TEMPORARY — Independence Day campaign (October 2026). Google Apps Script
+  // Web App /exec URL that appends each signup to the live sheet the station
+  // managers read; see src/api/promo/sheet.js for the script itself.
+  //
+  // Optional on purpose: an unset URL must not stop the service booting, and
+  // signups are still stored and recoverable via POST /promo/resync once it is
+  // configured. Remove this along with src/api/promo/ after the campaign.
+  PROMO_SHEET_WEBHOOK_URL: Joi.string().uri().allow('').default(''),
 }).unknown(true);
 
 const { error, value: env } = schema.validate(process.env);
@@ -72,10 +93,22 @@ module.exports = {
 
   maps: {
     apiKey: env.MAPS_API_KEY,
+    countryCode: env.MAPS_COUNTRY_CODE,
   },
 
   aggregator: {
     baseUrl: env.AGGREGATOR_BASE_URL,
     apiKey: env.AGGREGATOR_API_KEY,
+  },
+
+  mailgun: {
+    apiKey: env.MAILGUN_API_KEY,
+    domain: env.MAILGUN_DOMAIN_NAME,
+    from: env.MAILGUN_FROM,
+  },
+
+  // TEMPORARY — campaign only, remove with src/api/promo/.
+  promo: {
+    sheetWebhookUrl: env.PROMO_SHEET_WEBHOOK_URL,
   },
 };

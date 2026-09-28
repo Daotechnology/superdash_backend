@@ -146,35 +146,41 @@ const updateTrackerAsset = async (req, res) => {
 // POST /trackers/:id/immobilize
 // Remote Actions: "Immobilize Engine" — sends Traccar's real engineStop
 // command (confirmed supported against this fleet's actual devices via
-// Traccar's own /api/commands/types, not assumed). The aggregator refuses the
-// command outright if the asset's last known state is "moving" — cutting a
-// vehicle's engine while it's being driven is a genuine safety hazard.
-// "locked" in the response reflects the command just issued, not a confirmed
-// physical relay state; Traccar queues the command if the device is offline
-// and doesn't report the relay state back, so "queued" tells you whether
-// that's the case here.
+// Traccar's own /api/commands/types, not assumed). The aggregator refuses
+// outright (a 409, surfaced by callAggregatorPost as an error) if the asset
+// is currently moving, or if it isn't confirmed online right now — the
+// latter used to be silently queued and reported as success, which meant an
+// engine-stop could sit in Traccar's queue and auto-deliver later with no
+// re-check of whether the vehicle was moving by then. It's refused instead
+// so "success" here only ever means the command was actually delivered live.
 const postImmobilize = async (req, res) => {
   const r = await callAggregatorPost(`trackers/${req.params.id}/immobilize`);
-  return success(res, r.data ?? r, 'Immobilize command sent');
+  return success(res, r.data ?? r, 'Immobilize command delivered');
 };
 
 // POST /trackers/:id/resume
-// Reverses postImmobilize via Traccar's engineResume command. See
-// postImmobilize for the caveats on command delivery and what "locked"
-// does/doesn't confirm.
+// Reverses postImmobilize via Traccar's engineResume command. Unlike
+// immobilize, this isn't motion-guarded (resuming isn't the hazardous
+// direction), so it can still legitimately queue if the device isn't
+// confirmed online right now — "queued" in the response tells you whether
+// that happened, since a queued command hasn't actually reached the vehicle yet.
 const postResume = async (req, res) => {
   const r = await callAggregatorPost(`trackers/${req.params.id}/resume`);
-  return success(res, r.data ?? r, 'Resume command sent');
+  const data = r.data ?? r;
+  const message = data.queued
+    ? 'Resume command queued — device is not currently connected; it will apply once it reconnects'
+    : 'Resume command delivered';
+  return success(res, data, message);
 };
 
 // POST /trackers/:id/output — { state: "on"|"off", index? }
 // Remote Actions: "Output Control" — toggles a relay/auxiliary output via
 // Traccar's outputControl command. Since we don't know what's physically
 // wired to a given output on any given vehicle, the aggregator applies the
-// same "refuse if moving" guard as postImmobilize.
+// same guards as postImmobilize (refuses if moving or not confirmed online).
 const postOutputControl = async (req, res) => {
   const r = await callAggregatorPost(`trackers/${req.params.id}/output`, req.body);
-  return success(res, r.data ?? r, 'Output control command sent');
+  return success(res, r.data ?? r, 'Output control command delivered');
 };
 
 // POST /trackers/:id/position-request

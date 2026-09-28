@@ -70,15 +70,21 @@ const computeStatus = (zone, point) => {
 // operational zones want assets INSIDE (outside/unknown = violation);
 // restricted zones want assets OUTSIDE (only a confirmed "inside" counts as
 // a violation — "unknown" isn't treated as an intrusion since we can't
-// confirm one).
+// confirm one). "both" zones have no wrong side at all — every crossing is
+// notification-worthy, not just one direction — so they're never a
+// "violation" in this single-bad-state sense; see checkBreaches, which
+// detects "both" transitions by comparing status directly instead.
 const isViolation = (zoneType, status) => {
   if (zoneType === 'operational') return status !== 'inside';
-  return status === 'inside';
+  if (zoneType === 'restricted') return status === 'inside';
+  return false; // 'both'
 };
 
 const breachTypeFor = (zoneType, status) => {
   if (status === 'unknown') return 'location_unknown';
-  return zoneType === 'operational' ? 'left_operational_zone' : 'entered_restricted_zone';
+  if (zoneType === 'operational') return 'left_operational_zone';
+  if (zoneType === 'restricted') return 'entered_restricted_zone';
+  return status === 'inside' ? 'entered_zone' : 'left_zone'; // 'both'
 };
 
 // Fetches every tracker once, keyed by asset_id — shared by every handler
@@ -339,13 +345,34 @@ const checkBreaches = async (req, res) => {
     const zone = a.geofence_id;
     const tracker = trackerByAssetId[a.asset_id] ?? null;
     const status = computeStatus(zone, tracker?.location ?? null);
-    const violatingNow = isViolation(zone.type, status);
-    const wasViolating = isViolation(zone.type, a.last_status);
 
-    if (violatingNow && !wasViolating) {
+    // "both" zones have no single "violating" state (see isViolation) — a
+    // breach is any confirmed status change, in either direction — so they
+    // can't use the violatingNow/wasViolating edge-trigger below, which only
+    // ever fires on entry into ONE bad state. "unknown" on either side is
+    // excluded, same reasoning as operational/restricted: can't confirm a
+    // real crossing happened without a real position on both ends.
+    let breachType = null;
+    if (zone.type === 'both') {
+      const changed = a.last_checked_at && status !== a.last_status
+        && status !== 'unknown' && a.last_status !== 'unknown';
+      if (changed) breachType = breachTypeFor(zone.type, status);
+    } else {
+      const violatingNow = isViolation(zone.type, status);
+      // On an assignment's very first check (last_checked_at never set), treat
+      // it as not-previously-violating regardless of last_status's default
+      // ('unknown', which isViolation counts as violating for operational
+      // zones). Without this, an asset that's already outside its zone the
+      // first time it's ever checked never gets its transition detected —
+      // both "before" and "now" read as violating, so nothing looks like a
+      // change, and the very first real breach is silently lost.
+      const wasViolating = a.last_checked_at ? isViolation(zone.type, a.last_status) : false;
+      if (violatingNow && !wasViolating) breachType = breachTypeFor(zone.type, status);
+    }
+
+    if (breachType) {
       newBreaches += 1;
       const driverName = metaByAssetId[a.asset_id]?.driver_name ?? null;
-      const breachType = breachTypeFor(zone.type, status);
 
       let autoImmobilized = false;
       if (zone.on_breach?.auto_immobilize && status !== 'unknown') {
@@ -360,7 +387,7 @@ const checkBreaches = async (req, res) => {
 
       let inAppNotified = false;
       if (zone.on_breach?.in_app_notification) {
-        const verb = breachType === 'entered_restricted_zone' ? 'entered' : 'left';
+        const verb = breachType.startsWith('entered') ? 'entered' : 'left';
         await Notification.create({
           type: 'geofence_breach',
           message: `${tracker?.asset_name ?? a.asset_id} ${verb} ${zone.name}`,

@@ -10,7 +10,7 @@ const onBreachSchema = Joi.object({
 
 const createGeofenceSchema = Joi.object({
   name: Joi.string().trim().min(1).max(100).required(),
-  type: Joi.string().valid('operational', 'restricted').required(),
+  type: Joi.string().valid('operational', 'restricted', 'both').required(),
   center_lat: Joi.number().min(-90).max(90).required(),
   center_lng: Joi.number().min(-180).max(180).required(),
   radius_km: Joi.number().min(0.01).required(),
@@ -20,7 +20,7 @@ const createGeofenceSchema = Joi.object({
 
 const updateGeofenceSchema = Joi.object({
   name: Joi.string().trim().min(1).max(100),
-  type: Joi.string().valid('operational', 'restricted'),
+  type: Joi.string().valid('operational', 'restricted', 'both'),
   center_lat: Joi.number().min(-90).max(90),
   center_lng: Joi.number().min(-180).max(180),
   radius_km: Joi.number().min(0.01),

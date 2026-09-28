@@ -13,11 +13,13 @@ const onBreachSchema = new mongoose.Schema(
 
 // A zone is a circle: center point + radius. "operational" means assigned
 // assets are expected to stay inside it (breach = asset goes outside);
-// "restricted" means the opposite (breach = asset goes inside).
+// "restricted" means the opposite (breach = asset goes inside); "both"
+// has no inherently "wrong" side — it notifies on every confirmed crossing
+// in either direction (entering and leaving both count).
 const geofenceSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
-    type: { type: String, enum: ['operational', 'restricted'], required: true },
+    type: { type: String, enum: ['operational', 'restricted', 'both'], required: true },
     center_lat: { type: Number, required: true, min: -90, max: 90 },
     center_lng: { type: Number, required: true, min: -180, max: 180 },
     radius_km: { type: Number, required: true, min: 0.01 },
@@ -55,7 +57,10 @@ const breachEventSchema = new mongoose.Schema(
     asset_id: { type: String, required: true, trim: true },
     breach_type: {
       type: String,
-      enum: ['left_operational_zone', 'entered_restricted_zone', 'location_unknown'],
+      enum: [
+        'left_operational_zone', 'entered_restricted_zone', 'location_unknown',
+        'entered_zone', 'left_zone', // "both"-type zones — either direction counts
+      ],
       required: true,
     },
     driver_name: { type: String, trim: true, default: null },

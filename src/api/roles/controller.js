@@ -1,0 +1,114 @@
+'use strict';
+
+const { Role, PERMISSIONS } = require('../../models/role');
+const { User } = require('../../models/user');
+const { NotFoundError, ConflictError } = require('../../utils/errors');
+const { success, created, noContent } = require('../../utils/response');
+const { recordAudit } = require('../../services/audit');
+
+const shapeRole = (role, userCount) => ({
+  id: role._id,
+  name: role.name,
+  description: role.description,
+  permissions: role.permissions,
+  is_system: role.is_system,
+  user_count: userCount ?? 0,
+  created_at: role.createdAt,
+  updated_at: role.updatedAt,
+});
+
+// GET /roles/permissions — the full permission catalog, so a role-editor UI
+// has something to build a picker from instead of hardcoding the list.
+const getPermissionCatalog = async (req, res) => {
+  return success(res, { permissions: PERMISSIONS });
+};
+
+// GET /roles
+const listRoles = async (req, res) => {
+  const roles = await Role.find().sort({ createdAt: 1 }).lean();
+  const counts = await User.aggregate([
+    { $group: { _id: '$role_id', count: { $sum: 1 } } },
+  ]);
+  const countByRole = Object.fromEntries(counts.map((c) => [String(c._id), c.count]));
+
+  return success(res, roles.map((r) => shapeRole(r, countByRole[String(r._id)])));
+};
+
+// GET /roles/:id
+const getRole = async (req, res) => {
+  const role = await Role.findById(req.params.id).lean();
+  if (!role) throw new NotFoundError('Role not found');
+
+  const userCount = await User.countDocuments({ role_id: role._id });
+  return success(res, shapeRole(role, userCount));
+};
+
+// POST /roles
+const createRole = async (req, res) => {
+  const existing = await Role.findOne({ name: req.body.name });
+  if (existing) throw new ConflictError('A role with this name already exists');
+
+  const role = await Role.create(req.body);
+  recordAudit({
+    actor: req.user,
+    action: 'role.created',
+    targetType: 'role',
+    targetId: role._id,
+    targetLabel: role.name,
+  });
+  return created(res, shapeRole(role, 0), 'Role created');
+};
+
+// PATCH /roles/:id
+const updateRole = async (req, res) => {
+  const role = await Role.findById(req.params.id);
+  if (!role) throw new NotFoundError('Role not found');
+  if (role.is_system && req.body.name && req.body.name !== role.name) {
+    throw new ConflictError('Admin and Operator are system roles and can\'t be renamed');
+  }
+  if (req.body.name && req.body.name !== role.name) {
+    const clash = await Role.findOne({ name: req.body.name, _id: { $ne: role._id } });
+    if (clash) throw new ConflictError('A role with this name already exists');
+  }
+
+  Object.assign(role, req.body);
+  await role.save();
+
+  const userCount = await User.countDocuments({ role_id: role._id });
+  recordAudit({
+    actor: req.user,
+    action: 'role.updated',
+    targetType: 'role',
+    targetId: role._id,
+    targetLabel: role.name,
+    metadata: { changes: req.body },
+  });
+  return success(res, shapeRole(role, userCount), 'Role updated');
+};
+
+// DELETE /roles/:id
+const deleteRole = async (req, res) => {
+  const role = await Role.findById(req.params.id);
+  if (!role) throw new NotFoundError('Role not found');
+  if (role.is_system) {
+    throw new ConflictError('Admin and Operator are system roles and can\'t be deleted');
+  }
+  const userCount = await User.countDocuments({ role_id: role._id });
+  if (userCount > 0) {
+    throw new ConflictError(`Cannot delete a role with ${userCount} user(s) assigned to it`);
+  }
+
+  await role.deleteOne();
+  recordAudit({
+    actor: req.user,
+    action: 'role.deleted',
+    targetType: 'role',
+    targetId: role._id,
+    targetLabel: role.name,
+  });
+  return noContent(res);
+};
+
+module.exports = {
+  getPermissionCatalog, listRoles, getRole, createRole, updateRole, deleteRole,
+};

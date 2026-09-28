@@ -2,11 +2,11 @@
 
 const { Router } = require('express');
 const { getBatteryDetail, listBatteries } = require('./controller');
-const { authenticate } = require('../../middlewares/auth');
+const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, requirePermission('batteries:view'));
 
 router.get('/', listBatteries);
 router.get('/:batteryId', getBatteryDetail);
