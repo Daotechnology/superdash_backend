@@ -3,9 +3,12 @@
 // TEMPORARY — see src/models/promoSignup.js for the removal note.
 
 const { created, success, paginated } = require('../../utils/response');
+const { BadRequestError, ConflictError } = require('../../utils/errors');
 const { pushToSheet } = require('./sheet');
 const {
   PromoSignup,
+  STATIONS,
+  stationById,
   DISQUALIFY_REASONS,
   phoneKey,
   emailKey,
@@ -32,17 +35,102 @@ const MESSAGES = {
     'These details have already been used for this offer.',
 };
 
+// Lagos is UTC+1 year round. Taken from UTC rather than the host clock so the
+// answer does not depend on how the container happens to be configured: at
+// 00:30 in Lagos the UTC date is still yesterday, and someone opening the form
+// just after midnight must be offered today, not a day that has already gone.
+const todayInLagos = () => new Date(Date.now() + 60 * 60 * 1000).toISOString().slice(0, 10);
+
+/**
+ * GET /promo/stations — public, no token, no query parameters.
+ *
+ * The campaign station list with the hours offered at each. The form calls
+ * this to build its dropdown rather than hard-coding five names that would
+ * then have to be kept in step with the backend.
+ */
+const listStations = async (req, res) => {
+  const stations = STATIONS.map((s) => ({
+    id: s.id,
+    name: s.name,
+    windows: s.windows,
+    slots: s.slots,
+    total_slots: s.slots.length,
+  }));
+  return success(res, { stations }, 'Stations');
+};
+
+/**
+ * GET /promo/availability?date=YYYY-MM-DD&station_id=... — public.
+ *
+ * Which slots are still free on a given day. Availability is derived from
+ * QUALIFIED bookings only: a disqualified entrant is recorded against the slot
+ * they asked for but never reserves it, because they are not coming to charge.
+ *
+ * Nothing resets this overnight and nothing needs to — the day is part of the
+ * key, so tomorrow simply has no bookings against it yet.
+ */
+const getAvailability = async (req, res) => {
+  const date = req.query.date || todayInLagos();
+  const stations = req.query.station_id
+    ? STATIONS.filter((s) => s.id === req.query.station_id)
+    : STATIONS;
+
+  const taken = await PromoSignup.find({
+    schedule_date: date,
+    status: 'qualified',
+    ...(req.query.station_id ? { station_id: req.query.station_id } : {}),
+  }).select('station_id schedule_time').lean();
+
+  // station id -> Set of booked start times, so the per-slot check below stays
+  // O(1) instead of scanning the booking list once per slot.
+  const bookedBy = new Map();
+  taken.forEach((b) => {
+    if (!bookedBy.has(b.station_id)) bookedBy.set(b.station_id, new Set());
+    bookedBy.get(b.station_id).add(b.schedule_time);
+  });
+
+  const payload = stations.map((s) => {
+    const booked = bookedBy.get(s.id) || new Set();
+    const slots = s.slots.map((slot) => ({ ...slot, available: !booked.has(slot.start) }));
+    return {
+      id: s.id,
+      name: s.name,
+      slots,
+      total_slots: slots.length,
+      available_count: slots.filter((x) => x.available).length,
+    };
+  });
+
+  return success(res, { date, stations: payload }, 'Availability');
+};
+
 /**
  * POST /promo/signup — public, unauthenticated.
  *
- * Every submission is stored, including disqualified ones. Three reasons:
- * the sheet is specified to carry all submissions with their status; a
- * disqualified row is the only record that someone attempted to claim; and
- * the "already claimed" rule below is enforced by the presence of a prior row,
- * so dropping rejections would let a rejected applicant retry indefinitely.
+ * Every submission that is genuinely a submission gets stored, including
+ * disqualified ones: the sheet is specified to carry all submissions with
+ * their status, a disqualified row is the only record that someone attempted
+ * to claim, and the "already claimed" rule is enforced by the presence of a
+ * prior row.
+ *
+ * A rejected slot is the deliberate exception. An unknown or taken slot is NOT
+ * stored, because storing it would put the applicant's email in the collection
+ * and permanently disqualify them under that same rule — punishing them for
+ * clicking a slot that someone else took a second earlier.
  */
 const submitSignup = async (req, res) => {
   const body = req.body;
+
+  const station = stationById(body.station_id);
+  if (!station) throw new BadRequestError('Unknown station');
+
+  const slot = station.slots.find((s) => s.start === body.schedule_time);
+  if (!slot) {
+    throw new BadRequestError(
+      `${body.schedule_time} is not a charging slot at ${station.name}. `
+      + `Available start times: ${station.slots.map((s) => s.start).join(', ')}`,
+    );
+  }
 
   const keys = {
     email_key: emailKey(body.email),
@@ -79,12 +167,29 @@ const submitSignup = async (req, res) => {
     reasons.push(DISQUALIFY_REASONS.ALREADY_CLAIMED);
   }
 
-  const signup = await PromoSignup.create({
-    ...body,
-    ...keys,
-    status: reasons.length ? 'disqualified' : 'qualified',
-    disqualification_reasons: reasons,
-  });
+  let signup;
+  try {
+    signup = await PromoSignup.create({
+      ...body,
+      ...keys,
+      // Taken from the resolved station rather than the request, so a payload
+      // pairing one station's id with another's name cannot put a misleading
+      // name on the sheet.
+      preferred_station: station.name,
+      status: reasons.length ? 'disqualified' : 'qualified',
+      disqualification_reasons: reasons,
+    });
+  } catch (err) {
+    // 11000 can only come from uniq_qualified_slot here — the only unique
+    // index on this collection — so someone took this hour between the
+    // availability call and this submit.
+    if (err.code === 11000) {
+      throw new ConflictError(
+        `The ${slot.label} slot at ${station.name} has just been taken. Please choose another time.`,
+      );
+    }
+    throw err;
+  }
 
   // Awaited rather than fired and forgotten: the station managers work off the
   // sheet, so a row that silently never arrives is a customer who turns up to
@@ -104,6 +209,8 @@ const submitSignup = async (req, res) => {
     id: signup._id,
     status: signup.status,
     reasons,
+    station: { id: station.id, name: station.name },
+    slot: { date: signup.schedule_date, start: slot.start, end: slot.end, label: slot.label },
     message: reasons.length ? MESSAGES[reasons[0]] : MESSAGES.qualified,
   }, 'Submission received');
 };
@@ -114,11 +221,14 @@ const submitSignup = async (req, res) => {
  * integration is broken.
  */
 const listSignups = async (req, res) => {
-  const { status, station, page, limit } = req.query;
+  const {
+    status, station_id: stationId, date, page, limit,
+  } = req.query;
 
   const filter = {};
   if (status) filter.status = status;
-  if (station) filter.preferred_station = station;
+  if (stationId) filter.station_id = stationId;
+  if (date) filter.schedule_date = date;
 
   const [rows, total] = await Promise.all([
     PromoSignup.find(filter)
@@ -163,4 +273,6 @@ const resyncSheet = async (req, res) => {
   return success(res, { attempted: pending.length, sent }, 'Resync complete');
 };
 
-module.exports = { submitSignup, listSignups, resyncSheet };
+module.exports = {
+  listStations, getAvailability, submitSignup, listSignups, resyncSheet,
+};

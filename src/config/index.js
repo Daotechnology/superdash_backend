@@ -33,6 +33,13 @@ const schema = Joi.object({
   AGGREGATOR_BASE_URL: Joi.string().uri().required(),
   AGGREGATOR_API_KEY: Joi.string().min(16).required(),
 
+  // Qoray Pay's /superdash/ API — the Finance Module's system of record for
+  // drivers, wallets, loans, contributions and session payments. Optional so
+  // an unconfigured deployment still boots; the /finance routes answer 503
+  // until the key is set.
+  QORAY_PAY_BASE_URL: Joi.string().uri().default('https://payment-admin-api.qoraymobility.com/api/v1'),
+  QORAY_PAY_API_KEY: Joi.string().allow('').default(''),
+
   // Optional — email sending is a best-effort side effect (see
   // services/email.js), never a startup requirement. Unset means emails are
   // skipped with a warning log instead of failing the request that
@@ -99,6 +106,11 @@ module.exports = {
   aggregator: {
     baseUrl: env.AGGREGATOR_BASE_URL,
     apiKey: env.AGGREGATOR_API_KEY,
+  },
+
+  qorayPay: {
+    baseUrl: env.QORAY_PAY_BASE_URL,
+    apiKey: env.QORAY_PAY_API_KEY,
   },
 
   mailgun: {

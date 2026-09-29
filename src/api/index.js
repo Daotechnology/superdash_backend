@@ -20,6 +20,7 @@ const roleRoutes = require('./roles/routes');
 const performanceRoutes = require('./performance/routes');
 const dashboardRoutes = require('./dashboard/routes');
 const sessionRoutes = require('./sessions/routes');
+const financeRoutes = require('./finance/routes');
 // TEMPORARY — Independence Day campaign (October 2026). Delete this line and
 // src/api/promo/ + src/models/promoSignup.js to remove the feature entirely.
 const promoRoutes = require('./promo/routes');
@@ -45,6 +46,7 @@ router.use('/maintenance', maintenanceRoutes);
 router.use('/performance', performanceRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/sessions', sessionRoutes);
+router.use('/finance', financeRoutes);
 router.use('/promo', promoRoutes); // TEMPORARY — campaign, see above
 
 module.exports = router;

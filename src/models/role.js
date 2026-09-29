@@ -26,6 +26,7 @@ const PERMISSIONS = [
   'ocpp_logs:view',
   'performance:view',
   'audit:view',
+  'finance:view',
 ];
 
 const roleSchema = new mongoose.Schema(
