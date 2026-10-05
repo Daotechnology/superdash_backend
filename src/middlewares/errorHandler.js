@@ -59,6 +59,10 @@ const errorHandler = (err, req, res, next) => {
     message,
     data: null,
     error,
+    // Partner API callers are told to quote this when reporting a problem, so
+    // it has to survive the failure path — an error with no correlation id is
+    // the one case where they most need it and we would least have it.
+    ...(req.requestId && { meta: { request_id: req.requestId } }),
     ...(config.isDev && !isOperational && { stack: err.stack }),
   };
 

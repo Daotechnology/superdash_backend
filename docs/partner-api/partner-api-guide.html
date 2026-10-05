@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Qoray Mobility — Partner API Guide</title>
+<style>
+  @page { margin: 20mm 16mm 18mm 16mm; }
+
+  html { font-size: 10.5pt; }
+  body {
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    color: #15181d;
+    line-height: 1.55;
+    margin: 0;
+  }
+
+  h1, h2, h3, h4 { color: #0d1117; font-weight: 600; line-height: 1.25; }
+  h1 { font-size: 23pt; margin: 0 0 6px; letter-spacing: -0.4px; }
+  h2 {
+    font-size: 15pt; margin: 30px 0 10px; padding-bottom: 6px;
+    border-bottom: 2px solid #111; letter-spacing: -0.2px;
+  }
+  h3 { font-size: 11.5pt; margin: 20px 0 6px; }
+  h4 { font-size: 10pt; margin: 14px 0 4px; color: #333; }
+  p { margin: 0 0 9px; }
+  ul, ol { margin: 0 0 9px; padding-left: 20px; }
+  li { margin-bottom: 4px; }
+
+  code, pre { font-family: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace; }
+  code { font-size: 8.8pt; background: #f1f3f5; padding: 1px 4px; border-radius: 3px; color: #1a1d21; }
+  pre {
+    font-size: 8.2pt; background: #0d1117; color: #e6edf3;
+    padding: 11px 13px; border-radius: 5px; line-height: 1.45;
+    overflow: hidden; white-space: pre-wrap; word-wrap: break-word;
+    margin: 0 0 12px;
+  }
+  pre code { background: none; color: inherit; padding: 0; font-size: inherit; }
+
+  table { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: 9pt; }
+  th, td { text-align: left; padding: 6px 9px; border-bottom: 1px solid #dde1e6; vertical-align: top; }
+  th { background: #f6f8fa; font-weight: 600; border-bottom: 1.5px solid #c9d1d9; }
+  td code { font-size: 8.4pt; }
+
+  .cover { page-break-after: always; padding-top: 55mm; }
+  .cover .mark {
+    font-size: 9pt; letter-spacing: 3px; text-transform: uppercase;
+    color: #6b7280; margin-bottom: 26px; font-weight: 600;
+  }
+  .cover .sub { font-size: 13pt; color: #3d444d; margin: 10px 0 34px; font-weight: 400; }
+  .cover .meta { font-size: 9.5pt; color: #4b5563; border-top: 1px solid #d0d7de; padding-top: 14px; }
+  .cover .meta div { margin-bottom: 4px; }
+  .cover .rule { height: 4px; background: #111; width: 70px; margin: 0 0 24px; }
+
+  .toc { page-break-after: always; }
+  .toc ol { padding-left: 18px; font-size: 10pt; }
+  .toc li { margin-bottom: 5px; }
+  .toc .sec { color: #6b7280; font-size: 9pt; }
+
+  .endpoint {
+    background: #f6f8fa; border-left: 3px solid #111;
+    padding: 7px 11px; margin: 18px 0 10px; font-size: 10pt;
+    font-family: "SFMono-Regular", Menlo, Consolas, monospace;
+    page-break-after: avoid;
+  }
+  .endpoint .verb { font-weight: 700; color: #0a7d33; margin-right: 7px; }
+  .scope {
+    float: right; font-family: Helvetica, Arial, sans-serif;
+    font-size: 8pt; color: #57606a; background: #fff;
+    border: 1px solid #d0d7de; border-radius: 10px; padding: 1px 8px;
+  }
+
+  .note {
+    border-left: 3px solid #0969da; background: #f2f7fd;
+    padding: 9px 12px; margin: 0 0 12px; font-size: 9.4pt;
+  }
+  .warn {
+    border-left: 3px solid #bf8700; background: #fdf8ef;
+    padding: 9px 12px; margin: 0 0 12px; font-size: 9.4pt;
+  }
+  .note strong, .warn strong { display: block; margin-bottom: 2px; }
+
+  .status-pill {
+    display: inline-block; font-size: 8pt; font-weight: 600;
+    padding: 1px 7px; border-radius: 9px; border: 1px solid;
+  }
+  .ok { color: #0a7d33; border-color: #a6d8b6; background: #eefaf2; }
+  .busy { color: #9a4f00; border-color: #e6c89a; background: #fdf6ec; }
+  .bad { color: #b42318; border-color: #f0b4b0; background: #fdf2f2; }
+  .mute { color: #57606a; border-color: #d0d7de; background: #f6f8fa; }
+
+  .pagebreak { page-break-before: always; }
+  .avoid-break { page-break-inside: avoid; }
+  .small { font-size: 9pt; color: #57606a; }
+</style>
+</head>
+<body>
+
+<!-- ───────────────────────────── COVER ───────────────────────────── -->
+<div class="cover">
+  <div class="mark">Qoray Mobility</div>
+  <div class="rule"></div>
+  <h1>Partner API</h1>
+  <div class="sub">Integration guide for third-party developers</div>
+  <div class="meta">
+    <div><strong>API version</strong> &nbsp; v1</div>
+    <div><strong>Document revision</strong> &nbsp; 1.0 — 5 October 2026</div>
+    <div><strong>Base URL</strong> &nbsp; <code>https://api.qoraymobility.com/api/public/v1</code></div>
+    <div><strong>Machine-readable spec</strong> &nbsp; <code>GET /api/public/v1/openapi.json</code> (OpenAPI 3.1)</div>
+    <div><strong>Support</strong> &nbsp; partners@qoraymobility.com</div>
+  </div>
+</div>
+
+<!-- ───────────────────────────── TOC ───────────────────────────── -->
+<div class="toc">
+  <h2 style="margin-top:0">Contents</h2>
+  <ol>
+    <li>What this API is <span class="sec">— and what it is not</span></li>
+    <li>Getting started <span class="sec">— your first call in two minutes</span></li>
+    <li>Authentication <span class="sec">— keys, environments, key hygiene</span></li>
+    <li>Conventions <span class="sec">— envelope, identifiers, paging, errors</span></li>
+    <li>Rate limits and caching <span class="sec">— how to poll without being throttled</span></li>
+    <li>Availability model <span class="sec">— what "free" actually means</span></li>
+    <li>Endpoint reference</li>
+    <li>Recipes <span class="sec">— common integrations, done efficiently</span></li>
+    <li>Data quality and freshness</li>
+    <li>Versioning, deprecation and support</li>
+  </ol>
+</div>
+
+<!-- ───────────────────────────── 1 ───────────────────────────── -->
+<h2>1. What this API is</h2>
+
+<p>The Qoray Partner API publishes <strong>where our charging and battery-swap infrastructure is, and whether it can be used right now</strong>. It is designed for applications that help drivers find and reach a working charge point: mapping and navigation apps, fleet management tools, roaming aggregators and journey planners.</p>
+
+<p>It is a read-only API. Three things it deliberately does not do:</p>
+
+<ul>
+  <li><strong>It does not start or stop a charge.</strong> Remote session control is governed by a separate commercial agreement and a separate credential, because it moves money and energy.</li>
+  <li><strong>It does not expose drivers, sessions or payments.</strong> No personal data of any kind is reachable through these endpoints.</li>
+  <li><strong>It does not reserve capacity.</strong> Availability is an observation, not a hold. A connector reported free can be taken by someone standing in front of it a second later.</li>
+</ul>
+
+<div class="note">
+  <strong>Design principle</strong>
+  Everything in this API is something we can actually observe. Where we cannot observe it, we say so — with <code>unknown</code>, <code>offline</code> or <code>null</code> — rather than publishing a confident guess. Please design your integration to show that uncertainty to your users instead of hiding it; a driver told "status unknown" can plan around it, while a driver told "available" about a charger that died last week cannot.
+</div>
+
+<!-- ───────────────────────────── 2 ───────────────────────────── -->
+<h2>2. Getting started</h2>
+
+<p>Request a key from <strong>partners@qoraymobility.com</strong>, telling us what you are building and roughly how often you expect to call. We will issue a key and agree a rate limit with you. Then:</p>
+
+<h3>Step 1 — confirm your key works</h3>
+<pre><code>curl https://api.qoraymobility.com/api/public/v1/me \
+  -H "Authorization: Bearer qk_live_YOUR_KEY_HERE"</code></pre>
+
+<p>This returns your organisation, your scopes and your rate limit. It needs no scope of its own, so it always works for a valid key — which makes it the right first call, and the right thing to check when something later fails.</p>
+
+<pre><code>{
+  "success": true,
+  "data": {
+    "client": {
+      "name": "Acme Maps (production)",
+      "organization": "Acme Mobility Ltd",
+      "environment": "live",
+      "key_last_four": "x7Qa",
+      "status": "active"
+    },
+    "scopes": [
+      { "scope": "stations:read", "description": "List stations and their locations, hours and status." },
+      { "scope": "chargers:read", "description": "List charge points, their connectors and live availability." }
+    ],
+    "rate_limit": { "requests_per_minute": 120 }
+  },
+  "meta": {
+    "request_id": "619d297e-a2f7-4b2e-8cd7-675e52cea4b0",
+    "generated_at": "2026-10-05T21:36:58.245Z"
+  }
+}</code></pre>
+
+<h3>Step 2 — fetch the network</h3>
+<pre><code>curl "https://api.qoraymobility.com/api/public/v1/stations?include=availability" \
+  -H "Authorization: Bearer qk_live_YOUR_KEY_HERE"</code></pre>
+
+<h3>Step 3 — keep it current</h3>
+<p>Poll <code>GET /availability</code> — one small response covering the whole network — rather than requesting each station in turn. See <strong>§5</strong> and <strong>§8</strong>.</p>
+
+<!-- ───────────────────────────── 3 ───────────────────────────── -->
+<h2>3. Authentication</h2>
+
+<p>Every request except <code>/openapi.json</code> requires a key. Send it either way:</p>
+
+<pre><code>Authorization: Bearer qk_live_xxxxxxxxxxxxxxxxxxxxxxxx   # preferred
+X-Api-Key: qk_live_xxxxxxxxxxxxxxxxxxxxxxxx              # also accepted</code></pre>
+
+<p>We accept both because many gateways, no-code tools and HTTP clients make a custom header far easier than an auth scheme, and the secret is identical either way.</p>
+
+<h3>Environments</h3>
+<table>
+  <tr><th>Prefix</th><th>Reaches</th><th>Use for</th></tr>
+  <tr><td><code>qk_live_…</code></td><td>Production data</td><td>Your live application.</td></tr>
+  <tr><td><code>qk_test_…</code></td><td>Non-production data</td><td>Development, CI, demos, anything you cannot fully control.</td></tr>
+</table>
+
+<h3>Key hygiene</h3>
+<ul>
+  <li><strong>Keys are shown once.</strong> We store only a SHA-256 digest and cannot recover the original. If you lose it, we rotate.</li>
+  <li><strong>Keys belong on your server.</strong> A key shipped inside a mobile app or browser bundle is a published key. This API sends permissive CORS headers so that a server-side proxy is easy to build — not as an invitation to call it from the browser directly.</li>
+  <li><strong>Rotation is immediate.</strong> Rotating invalidates the old key at once, with no overlap window; that is what makes it useful when a key has leaked. For a planned zero-downtime rotation, ask us for a second key, cut over, then have the first revoked.</li>
+  <li><strong>Tell us quickly</strong> if a key may have been exposed. There is no penalty for rotating, and every key is independently rate-limited and scoped, so revoking one affects nothing else.</li>
+</ul>
+
+<h3>Scopes</h3>
+<p>Keys carry only the scopes you need. A request outside them returns <code>403</code> naming the missing scope, so the fix never requires a support ticket.</p>
+<table>
+  <tr><th>Scope</th><th>Grants</th></tr>
+  <tr><td><code>stations:read</code></td><td>Stations, locations and operational status.</td></tr>
+  <tr><td><code>chargers:read</code></td><td>Charge points, connectors and live charging availability.</td></tr>
+  <tr><td><code>swap:read</code></td><td>Battery-swap cabinets and live battery availability.</td></tr>
+</table>
+
+<!-- ───────────────────────────── 4 ───────────────────────────── -->
+<h2 class="pagebreak">4. Conventions</h2>
+
+<h3>Response envelope</h3>
+<p>Every response — success or failure — has the same top-level shape, so you write one parser.</p>
+<pre><code>{
+  "success": true,
+  "data":    { ... }  |  [ ... ],
+  "meta":    { "request_id": "…", "generated_at": "…" }
+}</code></pre>
+
+<table>
+  <tr><th>Field</th><th>Meaning</th></tr>
+  <tr><td><code>meta.request_id</code></td><td>Correlation id, also returned as the <code>X-Request-Id</code> header. <strong>Quote this when reporting a problem</strong> — it is how we find your call in our logs. Send your own <code>X-Request-Id</code> and we will use it.</td></tr>
+  <tr><td><code>meta.generated_at</code></td><td>When <em>we answered</em>. Not when the data was true — that is each resource's <code>last_seen_at</code>.</td></tr>
+</table>
+
+<h3>Identifiers</h3>
+<table>
+  <tr><th>Identifier</th><th>Example</th><th>Case</th></tr>
+  <tr><td>Station id</td><td><code>FEPAHO-CH-001</code></td><td><strong>Insensitive</strong> on lookup. Always returned uppercase.</td></tr>
+  <tr><td>Charge point id</td><td><code>LAEKY02001</code></td><td><strong>Sensitive.</strong> This is the OCPP identity the hardware itself presents.</td></tr>
+  <tr><td>Cabinet id</td><td><code>JSLH202601050047</code></td><td>Insensitive on lookup.</td></tr>
+</table>
+
+<div class="warn">
+  <strong>The one case-sensitive identifier</strong>
+  Charge point ids come from the hardware and are arbitrary, case-sensitive strings. <code>LAEKY02001</code> and <code>laeky02001</code> are not the same charge point, and <code>GET /chargers/laeky02001</code> returns <code>404</code>. Store and echo them exactly as given; never normalise their case.
+</div>
+
+<h3>Timestamps</h3>
+<p>All timestamps are ISO 8601 in UTC with a <code>Z</code> suffix. Nigeria is UTC+1 year-round with no daylight saving, so local time is always UTC + 1 hour.</p>
+
+<h3>Pagination</h3>
+<p>List endpoints take <code>page</code> (from 1) and <code>limit</code> (default 50, maximum 200), and return:</p>
+<pre><code>"meta": { "page": 1, "limit": 50, "total": 11, "total_pages": 1, "has_more": false }</code></pre>
+<p>Ordering is stable — by station id, or by distance for proximity searches — so paging will not skip or repeat entries.</p>
+
+<h3>Errors</h3>
+<p>Branch on <code>error.code</code>, never on <code>message</code>. Messages are written for humans and we reserve the right to improve their wording.</p>
+<pre><code>{
+  "success": false,
+  "message": "This API key does not hold the \"chargers:read\" scope. Contact Qoray to have it added.",
+  "data": null,
+  "error": { "code": "FORBIDDEN" },
+  "meta": { "request_id": "9d1b2e94-1b45-4bb1-8356-dd18779fdd31" }
+}</code></pre>
+
+<table>
+  <tr><th>HTTP</th><th><code>error.code</code></th><th>Meaning and what to do</th></tr>
+  <tr><td>400</td><td><code>BAD_REQUEST</code></td><td>Malformed request. Fix and retry.</td></tr>
+  <tr><td>401</td><td><code>UNAUTHORIZED</code></td><td>Missing, unknown, suspended or revoked key. Do not retry — check the key.</td></tr>
+  <tr><td>403</td><td><code>FORBIDDEN</code></td><td>Valid key, missing scope. The message names the scope required.</td></tr>
+  <tr><td>404</td><td><code>NOT_FOUND</code></td><td>No such station or charge point. Check case on charge point ids.</td></tr>
+  <tr><td>422</td><td><code>VALIDATION_ERROR</code></td><td>Bad or unrecognised parameter. <code>error.details[]</code> names each offending field.</td></tr>
+  <tr><td>429</td><td><code>RATE_LIMIT_EXCEEDED</code></td><td>Back off until <code>Retry-After</code> seconds have passed.</td></tr>
+  <tr><td>5xx</td><td><code>INTERNAL_SERVER_ERROR</code></td><td>Our fault. Retry with exponential backoff; report with the request id if it persists.</td></tr>
+</table>
+
+<div class="note">
+  <strong>Unknown parameters are rejected, not ignored</strong>
+  Sending <code>?stationId=X</code> when the parameter is <code>station_id</code> returns <code>422</code>, rather than silently ignoring it and returning the whole unfiltered collection. A filter that quietly does nothing is the hardest class of bug to find from outside our system, so we fail loudly instead. It costs you one error during development and saves you shipping a wrong dataset.
+</div>
+
+<!-- ───────────────────────────── 5 ───────────────────────────── -->
+<h2 class="pagebreak">5. Rate limits and caching</h2>
+
+<h3>Limits</h3>
+<p>Limits are per key, per minute, and agreed with you — tell us your expected volume and we will set it appropriately. Every response carries your current position:</p>
+<table>
+  <tr><th>Header</th><th>Meaning</th></tr>
+  <tr><td><code>X-RateLimit-Limit</code></td><td>Your ceiling, requests per minute.</td></tr>
+  <tr><td><code>X-RateLimit-Remaining</code></td><td>Requests left in the current window.</td></tr>
+  <tr><td><code>X-RateLimit-Reset</code></td><td>Unix time at which the window resets.</td></tr>
+  <tr><td><code>Retry-After</code></td><td>On <code>429</code> only: seconds to wait.</td></tr>
+</table>
+<p>These are on <em>successful</em> responses too, so you can pace yourself from normal traffic rather than discovering the ceiling by hitting it.</p>
+
+<h3>Conditional requests</h3>
+<p>List and availability responses carry a strong <code>ETag</code>. Send it back as <code>If-None-Match</code> and an unchanged resource returns <code>304 Not Modified</code> with no body.</p>
+
+<pre><code>$ curl -s -D- -o /dev/null https://api.qoraymobility.com/api/public/v1/availability \
+    -H "Authorization: Bearer $KEY"
+ETag: "beW6d_HiFsV1Ikc9rcG3t4SW3pA"
+Cache-Control: public, max-age=10
+
+$ curl -s -o /dev/null -w '%{http_code}\n' \
+    https://api.qoraymobility.com/api/public/v1/availability \
+    -H "Authorization: Bearer $KEY" \
+    -H 'If-None-Match: "beW6d_HiFsV1Ikc9rcG3t4SW3pA"'
+304</code></pre>
+
+<div class="note">
+  <strong>A 304 still costs one request against your rate limit</strong>
+  but costs you no parsing and almost no bandwidth. Honouring <code>ETag</code> is the single most effective thing you can do to poll frequently without being throttled.
+</div>
+
+<!-- ───────────────────────────── 6 ───────────────────────────── -->
+<h2>6. Availability model</h2>
+
+<p>This is the part worth reading carefully, because "is it free?" has more than one answer.</p>
+
+<h3>Connector status</h3>
+<p>A connector is a single socket. Statuses are deliberately plain-language, not raw protocol values:</p>
+<table>
+  <tr><th>Status</th><th>Meaning</th><th>Can a driver use it?</th></tr>
+  <tr><td><span class="status-pill ok">available</span></td><td>Free and ready.</td><td>Yes</td></tr>
+  <tr><td><span class="status-pill busy">occupied</span></td><td>A vehicle is connected and charging, or paused mid-session.</td><td>No</td></tr>
+  <tr><td><span class="status-pill busy">preparing</span></td><td>Plugged in, session starting.</td><td>No</td></tr>
+  <tr><td><span class="status-pill busy">finishing</span></td><td>Session ending, vehicle not yet unplugged.</td><td>No — but soon</td></tr>
+  <tr><td><span class="status-pill busy">reserved</span></td><td>Held for a specific driver.</td><td>No</td></tr>
+  <tr><td><span class="status-pill bad">out_of_service</span></td><td>Faulted, or withdrawn by Qoray.</td><td>No</td></tr>
+  <tr><td><span class="status-pill mute">unknown</span></td><td>The charge point is not currently reporting to us.</td><td>Unknown — say so</td></tr>
+</table>
+
+<p>Each connector also carries <code>ocpp_status</code>, the raw OCPP 1.6 value, for partners who speak the protocol. It is informational and explicitly <strong>not</strong> part of the stable contract — do not branch on it.</p>
+
+<h3>Charge point status</h3>
+<p>A rollup across the unit's connectors, resolved in this order:</p>
+<table>
+  <tr><th>Status</th><th>When</th></tr>
+  <tr><td><span class="status-pill bad">out_of_service</span></td><td>The unit, or its station, has been withdrawn by Qoray — regardless of what the hardware reports.</td></tr>
+  <tr><td><span class="status-pill mute">offline</span></td><td>The unit has not contacted us for more than 15 minutes.</td></tr>
+  <tr><td><span class="status-pill ok">available</span></td><td>At least one connector is <code>available</code>.</td></tr>
+  <tr><td><span class="status-pill busy">in_use</span></td><td>Every connector is occupied, preparing, finishing or reserved.</td></tr>
+  <tr><td><span class="status-pill mute">unknown</span></td><td>We hold no live data for this unit at all.</td></tr>
+</table>
+
+<div class="warn">
+  <strong>Our decision outranks the hardware</strong>
+  A charge point withdrawn for maintenance may still be powered on, connected and reporting itself as <code>Available</code>. We report it as <code>out_of_service</code> anyway, and we do the same for every unit at a station whose own status is <code>maintenance</code> or <code>inactive</code> — because a driver cannot use a working charger inside a site that is closed.
+</div>
+
+<h3>Battery swap availability</h3>
+<p>A swap needs two things, so we publish both:</p>
+<table>
+  <tr><th>Field</th><th>Meaning</th></tr>
+  <tr><td><code>batteries_present</code></td><td>Batteries in the cabinet, <em>including</em> those still charging.</td></tr>
+  <tr><td><code>batteries_available</code></td><td>Batteries charged to at least 80% — what a rider can actually take.</td></tr>
+  <tr><td><code>empty_slots</code></td><td>Somewhere to return the depleted pack.</td></tr>
+</table>
+<p>A cabinet holding six batteries all at 20% has nothing to offer; a full cabinet with no empty slot cannot complete a swap either. This is why <code>can_swap_now</code> requires <strong>both</strong> a charged battery and an empty slot.</p>
+
+<h3>Station rollup</h3>
+<p>Both equipment types collapse into one shape, so you can render a map pin without branching on station type:</p>
+<pre><code>"availability": {
+  "chargers_total": 2,
+  "chargers_available": 1,
+  "connectors_total": 4,
+  "connectors_available": 1,
+  "cabinets_total": 0,
+  "batteries_available": 0,
+  "empty_slots": 0,
+  "can_charge_now": true,
+  "can_swap_now": false
+}</code></pre>
+
+<!-- ───────────────────────────── 7 ───────────────────────────── -->
+<h2 class="pagebreak">7. Endpoint reference</h2>
+
+<div class="endpoint"><span class="scope">stations:read</span><span class="verb">GET</span>/stations</div>
+<p>Published stations, ordered by station id.</p>
+<table>
+  <tr><th>Parameter</th><th>Type</th><th>Notes</th></tr>
+  <tr><td><code>type</code></td><td><code>charge</code> | <code>swap</code></td><td>Filter by what the site offers.</td></tr>
+  <tr><td><code>status</code></td><td><code>active</code> | <code>inactive</code> | <code>maintenance</code></td><td></td></tr>
+  <tr><td><code>state</code></td><td>string</td><td>Nigerian state, case-insensitive exact match.</td></tr>
+  <tr><td><code>near</code></td><td><code>"lat,lng"</code></td><td>Adds <code>distance_km</code> and orders nearest first.</td></tr>
+  <tr><td><code>radius_km</code></td><td>number</td><td>With <code>near</code>. Default 50, max 1000.</td></tr>
+  <tr><td><code>include</code></td><td><code>availability</code></td><td>Attaches the live rollup. Omit it if you only need locations — it saves work on both sides.</td></tr>
+  <tr><td><code>page</code>, <code>limit</code></td><td>integer</td><td>Default 1 and 50; <code>limit</code> max 200.</td></tr>
+</table>
+
+<pre><code>GET /stations?type=charge&amp;include=availability&amp;limit=1
+
+{
+  "success": true,
+  "data": [
+    {
+      "id": "FEPAHO-CH-001",
+      "name": "Federal Palace Hotel, Victoria Island",
+      "type": "charge",
+      "status": "active",
+      "location": {
+        "address": "Federal Palace &amp; Casino, 6-8 Ahmadu Bello Way, Victoria Island, Lagos",
+        "city": "Eti-Osa",
+        "state": "Lagos",
+        "country": "NG",
+        "coordinates": { "latitude": 6.4305593, "longitude": 3.4073679 }
+      },
+      "availability": {
+        "chargers_total": 2, "chargers_available": 1,
+        "connectors_total": 4, "connectors_available": 1,
+        "cabinets_total": 0, "batteries_available": 0, "empty_slots": 0,
+        "can_charge_now": true, "can_swap_now": false
+      },
+      "updated_at": "2026-09-28T10:03:25.130Z"
+    }
+  ],
+  "meta": { "page": 1, "limit": 1, "total": 6, "total_pages": 6, "has_more": true }
+}</code></pre>
+
+<div class="endpoint"><span class="scope">stations:read</span><span class="verb">GET</span>/stations/{id}</div>
+<p>One station with its live rollup <em>and</em> every charge point and swap cabinet on site. This is the station detail screen in a single call.</p>
+
+<div class="endpoint"><span class="scope">chargers:read</span><span class="verb">GET</span>/stations/{id}/chargers</div>
+<div class="endpoint"><span class="scope">swap:read</span><span class="verb">GET</span>/stations/{id}/cabinets</div>
+<p>Just the equipment, when you already hold the station.</p>
+
+<div class="endpoint"><span class="scope">chargers:read</span><span class="verb">GET</span>/chargers</div>
+<p>Charge points across the whole network.</p>
+<table>
+  <tr><th>Parameter</th><th>Type</th><th>Notes</th></tr>
+  <tr><td><code>station_id</code></td><td>string</td><td>Restrict to one station.</td></tr>
+  <tr><td><code>status</code></td><td><code>available</code> | <code>in_use</code> | <code>out_of_service</code> | <code>offline</code> | <code>unknown</code></td><td>Applied after live resolution, so <code>meta.total</code> counts matches, not the raw collection.</td></tr>
+  <tr><td><code>current_type</code></td><td><code>ac</code> | <code>dc</code></td><td></td></tr>
+</table>
+
+<div class="endpoint"><span class="scope">chargers:read</span><span class="verb">GET</span>/chargers/{id}</div>
+<p>One charge point in full. <strong>Case-sensitive id.</strong></p>
+<pre><code>{
+  "success": true,
+  "data": {
+    "id": "LAEKY02001",
+    "name": "Federal Palace DC 01",
+    "station_id": "FEPAHO-CH-001",
+    "station_name": "Federal Palace Hotel, Victoria Island",
+    "current_type": "dc",
+    "connector_standard": "CCS2",
+    "max_power_kw": 60,
+    "tariff": { "amount_per_kwh": 250, "currency": "NGN" },
+    "status": "available",
+    "connectors": [
+      { "connector_id": 1, "status": "occupied",  "ocpp_status": "Charging",  "error_code": null, "updated_at": "2026-10-05T21:09:31.000Z" },
+      { "connector_id": 2, "status": "available", "ocpp_status": "Available", "error_code": null, "updated_at": "2026-10-05T21:08:14.000Z" }
+    ],
+    "connectors_total": 2,
+    "connectors_available": 1,
+    "last_seen_at": "2026-10-05T21:26:15.068Z"
+  }
+}</code></pre>
+
+<div class="endpoint"><span class="scope">stations:read + chargers:read</span><span class="verb">GET</span>/availability</div>
+<p>One compact snapshot of every published station. <strong>Use this for map and routing refreshes.</strong> It is a single small response and it is the pattern we have designed around — polling each station individually is what will get you rate-limited.</p>
+<pre><code>{
+  "success": true,
+  "data": [
+    {
+      "station_id": "FEPAHO-CH-001",
+      "name": "Federal Palace Hotel, Victoria Island",
+      "type": "charge",
+      "status": "active",
+      "availability": { "connectors_available": 1, "can_charge_now": true, ... }
+    }
+  ],
+  "meta": { "total": 11 }
+}</code></pre>
+
+<div class="endpoint"><span class="scope">any valid key</span><span class="verb">GET</span>/me</div>
+<p>Your key, its scopes and your rate limit.</p>
+
+<div class="endpoint"><span class="scope">any valid key</span><span class="verb">GET</span>/health</div>
+<p>Reports whether live device data is reachable, not merely whether our process is running. A <code>degraded</code> result means availability figures may be stale even though requests are succeeding.</p>
+
+<div class="endpoint"><span class="scope">no key required</span><span class="verb">GET</span>/openapi.json</div>
+<p>The full OpenAPI 3.1 specification. Generate a typed client from it rather than hand-writing models.</p>
+
+<!-- ───────────────────────────── 8 ───────────────────────────── -->
+<h2 class="pagebreak">8. Recipes</h2>
+
+<h3>Find the nearest usable charge point</h3>
+<pre><code>GET /stations?near=6.4305,3.4164&amp;radius_km=10&amp;include=availability</code></pre>
+<p>Results are ordered nearest first and carry <code>distance_km</code>. Filter client-side on <code>availability.can_charge_now</code>, and show the rest as known-but-busy rather than hiding them — a driver will often prefer a 2 km station freeing up shortly to a 20 km one that is free now.</p>
+
+<h3>Keep a live map current</h3>
+<ol>
+  <li>On load, <code>GET /stations?include=availability</code> once for the full picture.</li>
+  <li>Thereafter, poll <code>GET /availability</code> on your refresh interval, sending the previous <code>ETag</code> as <code>If-None-Match</code>.</li>
+  <li>On <code>304</code>, do nothing. On <code>200</code>, merge by <code>station_id</code>.</li>
+  <li>Re-fetch the full station list only when a <code>station_id</code> appears that you have not seen.</li>
+</ol>
+<p>At a 30-second interval this is 120 requests an hour, nearly all of them <code>304</code>.</p>
+
+<h3>Show a station detail screen</h3>
+<pre><code>GET /stations/FEPAHO-CH-001</code></pre>
+<p>Returns the station, its rollup, and every charge point and cabinet with per-connector detail — one call, no fan-out.</p>
+
+<h3>Handle an unavailable network gracefully</h3>
+<p>If <code>/health</code> reports <code>degraded</code>, or resources come back <code>offline</code> / <code>unknown</code> in unusual numbers, prefer showing last-known state with a timestamp over showing nothing. Every resource carries <code>last_seen_at</code> precisely so you can say "as of 11 minutes ago".</p>
+
+<!-- ───────────────────────────── 9 ───────────────────────────── -->
+<h2>9. Data quality and freshness</h2>
+
+<h3>What <code>null</code> means</h3>
+<table>
+  <tr><th>Field</th><th>When null</th><th>Do not</th></tr>
+  <tr><td><code>tariff.amount_per_kwh</code></td><td>No published price for this unit.</td><td><strong>Do not render as free or as ₦0.</strong> Show "price on site".</td></tr>
+  <tr><td><code>location.coordinates</code></td><td>We do not hold a complete, trustworthy position.</td><td>Do not default to <code>0,0</code>. The object is null or fully populated — never half.</td></tr>
+  <tr><td><code>batteries_available</code></td><td>The cabinet is offline or withdrawn.</td><td>Do not treat as zero batteries — it means unknown.</td></tr>
+  <tr><td><code>last_seen_at</code></td><td>The device has never contacted us.</td><td>—</td></tr>
+</table>
+
+<h3>Staleness</h3>
+<p>A device silent for more than <strong>15 minutes</strong> is reported <code>offline</code> and its connectors <code>unknown</code>. Healthy units contact us far more often than that, so the threshold absorbs a reconnect without ever reporting a dead unit as usable. <code>GET /health</code> returns the exact threshold in <code>device_offline_after_seconds</code>, so you can reflect our rule rather than guessing at it.</p>
+
+<h3>Coverage</h3>
+<p>The network is operational infrastructure and it changes. New sites appear, sites close for maintenance, and equipment is moved between them. Treat <code>station_id</code> as stable and permanent; treat the set of stations as something that changes between any two calls.</p>
+
+<!-- ───────────────────────────── 10 ───────────────────────────── -->
+<h2>10. Versioning, deprecation and support</h2>
+
+<h3>What we promise inside <code>v1</code></h3>
+<ul>
+  <li>We <strong>will</strong> add new fields and new endpoints without warning. Ignore fields you do not recognise.</li>
+  <li>We <strong>will not</strong> remove a field, change its type, or change the meaning of an existing value.</li>
+  <li>We <strong>will not</strong> add a value to a documented enum without notice, because that would break exhaustive matching. Treat an unexpected status defensively regardless.</li>
+</ul>
+
+<h3>If we have to break something</h3>
+<p>It ships as <code>/api/public/v2</code>. <code>v1</code> then remains supported for <strong>at least 12 months</strong>. During that window <code>v1</code> responses carry a <code>Sunset</code> header giving the retirement date, and we will email the technical contact on your key — which is why we insist on having one that reaches a person.</p>
+
+<h3>Support</h3>
+<table>
+  <tr><th>Need</th><th>Contact</th></tr>
+  <tr><td>Key requests, scope and rate-limit changes</td><td>partners@qoraymobility.com</td></tr>
+  <tr><td>Suspected key exposure</td><td>partners@qoraymobility.com — mark urgent</td></tr>
+  <tr><td>Bug reports</td><td>partners@qoraymobility.com, <strong>with the <code>request_id</code></strong></td></tr>
+</table>
+
+<p class="small" style="margin-top:26px; border-top:1px solid #d0d7de; padding-top:10px;">
+Qoray Mobility Partner API — document revision 1.0, 5 October 2026. Describes API version v1.
+The authoritative machine-readable contract is <code>GET /api/public/v1/openapi.json</code>; where this document and the specification disagree, the specification is correct.
+</p>
+
+</body>
+</html>

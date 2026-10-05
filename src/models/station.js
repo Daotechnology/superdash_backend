@@ -20,6 +20,18 @@ const stationSchema = new mongoose.Schema(
     type: { type: String, enum: ['swap', 'charge'], required: true },
     status: { type: String, enum: ['active', 'inactive', 'maintenance'], default: 'active' },
     location: { type: locationSchema, default: {} },
+
+    // Whether this station appears in the public partner API (/api/public/v1).
+    // Defaults to true: a real station is publishable, and having to opt each
+    // one in would mean a new site is invisible to partners until someone
+    // remembers a flag. Set false for test rigs and for sites that exist in
+    // the dashboard but are not open to the public — a partner's map should
+    // never send a driver to a bench in an office.
+    //
+    // Independent of `status`: an inactive or under-maintenance station is
+    // still published, because a driver needs to know it is there and closed.
+    // Unpublished means "this is not a real public site at all".
+    published: { type: Boolean, default: true, index: true },
   },
   { timestamps: true },
 );

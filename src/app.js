@@ -14,6 +14,7 @@ const logger = require('./utils/logger');
 const { errorHandler, notFoundHandler } = require('./middlewares/errorHandler');
 const { defaultLimiter } = require('./middlewares/rateLimiter');
 const apiRouter = require('./api');
+const publicApiRouter = require('./api/public/routes');
 
 const createApp = () => {
   const app = express();
@@ -35,6 +36,12 @@ const createApp = () => {
   app.use(defaultLimiter);
 
   app.use('/api/v1', apiRouter);
+
+  // Third-party partner API. Mounted outside /api/v1 and versioned
+  // independently: our internal API changes whenever the dashboard needs it to,
+  // and a partner's integration must not break because we moved a button. The
+  // two version numbers are unrelated and are meant to stay that way.
+  app.use('/api/public/v1', publicApiRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

@@ -27,6 +27,11 @@ const PERMISSIONS = [
   'performance:view',
   'audit:view',
   'finance:view',
+  // Issuing and revoking third-party partner API keys. Its own permission
+  // rather than folding into users:manage: these credentials reach our data
+  // from outside the organisation entirely, and the set of people who should
+  // hand one out is not the set who can add a colleague.
+  'api_clients:manage',
 ];
 
 const roleSchema = new mongoose.Schema(

@@ -24,6 +24,7 @@ const financeRoutes = require('./finance/routes');
 // TEMPORARY — Independence Day campaign (October 2026). Delete this line and
 // src/api/promo/ + src/models/promoSignup.js to remove the feature entirely.
 const promoRoutes = require('./promo/routes');
+const apiClientRoutes = require('./api-clients/routes');
 
 const router = Router();
 
@@ -47,6 +48,8 @@ router.use('/performance', performanceRoutes);
 router.use('/dashboard', dashboardRoutes);
 router.use('/sessions', sessionRoutes);
 router.use('/finance', financeRoutes);
+// Issuing and revoking the keys that open /api/public/v1 to third parties.
+router.use('/api-clients', apiClientRoutes);
 router.use('/promo', promoRoutes); // TEMPORARY — campaign, see above
 
 module.exports = router;
