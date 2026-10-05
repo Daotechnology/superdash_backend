@@ -292,6 +292,131 @@ const getChargeSessionDetail = async (req, res) => {
   }
 };
 
+
+// resolveChargeBoxForWrite is resolveChargeBox with the ambiguity closed off.
+//
+// chargebox_id is only unique per station (see the compound index in
+// models/station.js), so the same physical charger can legitimately appear
+// under two stations — LAEKY02001 is registered at both MAST-CH-001 and
+// FEPAHO-CH-001 today. findOne() then returns whichever Mongo hands back
+// first, which is tolerable for a read but not for an edit, a move or a
+// delete: the caller would be changing one of two records with no way to know
+// which. Writes therefore refuse the ambiguous lookup and ask for the _id.
+const resolveChargeBoxForWrite = async (cbid) => {
+  const mongoose = require('mongoose');
+  if (mongoose.Types.ObjectId.isValid(cbid) && cbid.length === 24) {
+    return ChargeBox.findOne({ _id: cbid });
+  }
+
+  const matches = await ChargeBox.find({ chargebox_id: cbid }).populate('station_id', 'station_id name');
+  if (matches.length > 1) {
+    const where = matches
+      .map((m) => `${m._id} (${m.station_id?.station_id ?? 'unknown station'})`)
+      .join(', ');
+    throw new BadRequestError(
+      `${cbid} is registered at ${matches.length} stations, so this request is ambiguous. `
+      + `Retry using the record id: ${where}`,
+    );
+  }
+  return matches[0] ?? null;
+};
+
+// PATCH /charge-boxes/:cbid
+// Metadata only — name, provider, type, price, status. Moving between
+// stations is PATCH /:cbid/station; chargebox_id is not editable at all
+// (see the note in schema.js).
+const updateChargeBox = async (req, res) => {
+  const chargeBox = await resolveChargeBoxForWrite(req.params.cbid);
+  if (!chargeBox) throw new NotFoundError('Charge box not found');
+
+  Object.assign(chargeBox, req.body);
+  await chargeBox.save();
+
+  const saved = await ChargeBox.findById(chargeBox._id)
+    .populate('station_id', 'station_id name')
+    .lean();
+  return success(res, saved, 'Charge box updated');
+};
+
+// PATCH /charge-boxes/:cbid/station  { station_id }
+//
+// Sessions move with it, and nothing has to be rewritten to make that happen.
+// Charge sessions are not stored in superdash at all: they live in the
+// aggregator keyed by chargebox_id, and a station's sessions are resolved at
+// query time by looking up which charge boxes belong to it (see
+// listChargeSessions). Re-pointing station_id here therefore re-attributes
+// every session the box has ever recorded, past and future, in one write.
+//
+// That is worth stating plainly because it is not reversible by halves: there
+// is no way to move the box but leave its history behind.
+const moveChargeBox = async (req, res) => {
+  const chargeBox = await resolveChargeBoxForWrite(req.params.cbid);
+  if (!chargeBox) throw new NotFoundError('Charge box not found');
+
+  const target = await resolveStation(req.body.station_id);
+  if (!target) throw new NotFoundError('Target station not found');
+  if (target.type !== 'charge') {
+    throw new BadRequestError(
+      `${target.station_id} is a ${target.type} station — charge boxes can only be attached to charge stations`,
+    );
+  }
+
+  const from = await Station.findById(chargeBox.station_id).select('station_id name').lean();
+  if (String(chargeBox.station_id) === String(target._id)) {
+    throw new BadRequestError(`Charge box is already at ${target.station_id}`);
+  }
+
+  // The compound unique index would reject this with a bare E11000; catching
+  // it here says which station the clash is with, which is the only thing the
+  // caller can act on.
+  const clash = await ChargeBox.findOne({
+    station_id: target._id,
+    chargebox_id: chargeBox.chargebox_id,
+  }).lean();
+  if (clash) {
+    throw new BadRequestError(
+      `${chargeBox.chargebox_id} is already registered at ${target.station_id}`,
+    );
+  }
+
+  chargeBox.station_id = target._id;
+  await chargeBox.save();
+
+  return success(res, {
+    id: chargeBox._id,
+    chargebox_id: chargeBox.chargebox_id,
+    moved_from: from ? { id: from._id, station_id: from.station_id, name: from.name } : null,
+    moved_to: { id: target._id, station_id: target.station_id, name: target.name },
+    note: 'All charge sessions for this charge box now report under the new station.',
+  }, 'Charge box moved');
+};
+
+// DELETE /charge-boxes/:cbid
+//
+// Removes the station attachment, which in this model is the whole record —
+// a ChargeBox row exists only to say "this charger belongs to that station".
+//
+// The sessions are NOT deleted and cannot be: they live in the aggregator,
+// which learns about a charge box when it connects and keeps its history
+// regardless of what superdash knows. After this the box's sessions stop
+// being attributed to any station, and the box itself keeps appearing in
+// GET /charge-boxes (which lists what the aggregator has seen, not what is
+// registered here). Re-registering it against a station restores the link.
+const removeChargeBox = async (req, res) => {
+  const chargeBox = await resolveChargeBoxForWrite(req.params.cbid);
+  if (!chargeBox) throw new NotFoundError('Charge box not found');
+
+  const from = await Station.findById(chargeBox.station_id).select('station_id name').lean();
+  await ChargeBox.deleteOne({ _id: chargeBox._id });
+
+  return success(res, {
+    id: chargeBox._id,
+    chargebox_id: chargeBox.chargebox_id,
+    removed_from: from ? { id: from._id, station_id: from.station_id, name: from.name } : null,
+    note: 'Session history is retained by the aggregator but is no longer attributed to a station.',
+  }, 'Charge box removed from station');
+};
+
 module.exports = {
   listChargeBoxes,
   getChargeBox,
@@ -299,4 +424,7 @@ module.exports = {
   chargeBoxCommand,
   listChargeSessions,
   getChargeSessionDetail,
+  updateChargeBox,
+  moveChargeBox,
+  removeChargeBox,
 };
