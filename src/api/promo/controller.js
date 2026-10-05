@@ -5,6 +5,7 @@
 const { created, success, paginated } = require('../../utils/response');
 const { BadRequestError, ConflictError } = require('../../utils/errors');
 const { pushToSheet } = require('./sheet');
+const { sendConfirmation } = require('./emails');
 const {
   PromoSignup,
   STATIONS,
@@ -202,6 +203,22 @@ const submitSignup = async (req, res) => {
     await signup.save();
   }
 
+  // Confirmation goes only to qualified applicants. A disqualified submission
+  // has no booking to confirm, and telling someone their session is confirmed
+  // when it is not would send them to a station for nothing — the response
+  // below already carries the reason they were turned down.
+  //
+  // Awaited for the same reason as the sheet push, and for a second one: the
+  // reminder job keys off these records, so a confirmation that quietly failed
+  // would leave a customer whose only warning is an email an hour beforehand.
+  if (signup.status === 'qualified') {
+    const mailed = await sendConfirmation(signup);
+    if (mailed) {
+      signup.confirmation_email_sent_at = new Date();
+      await signup.save();
+    }
+  }
+
   // The applicant is told the outcome and why. The reason is not sensitive,
   // and "you have already claimed this" is far better than a generic refusal
   // for anyone who genuinely forgot they applied.
@@ -219,14 +236,20 @@ const submitSignup = async (req, res) => {
  * GET /promo/signups — authenticated. The same data as the sheet, for anyone
  * who would rather read it in the dashboard, and the fallback if the sheet
  * integration is broken.
+ *
+ * Defaults to qualified only. The dashboard is read as a list of who is coming
+ * to a station, and a rejected submission is not a booking — mixing the two
+ * invites someone to count rows and plan for people who were never given a
+ * slot. Disqualified rows are still stored and still returned on an explicit
+ * ?status=disqualified, which is what the duplicate check reads and what
+ * anyone auditing a rejection needs.
  */
 const listSignups = async (req, res) => {
   const {
     status, station_id: stationId, date, page, limit,
   } = req.query;
 
-  const filter = {};
-  if (status) filter.status = status;
+  const filter = { status: status || 'qualified' };
   if (stationId) filter.station_id = stationId;
   if (date) filter.schedule_date = date;
 

@@ -34,6 +34,58 @@ const sendEmail = async ({ to, subject, text, html }) => {
   }
 };
 
+// TEMPORARY — campaign only, remove with src/api/promo/.
+//
+// A second transport rather than a replacement for Mailgun above: the campaign
+// sends from noreply@qoraymobility.com through ZeptoMail, while the existing
+// account emails keep going out on the Mailgun domain they already use. Mixing
+// the two would mean re-verifying a sending domain mid-campaign for no gain.
+//
+// Returns true only on a confirmed send. Unlike sendEmail this reports its
+// outcome, because the promo callers record a sent-at timestamp and must not
+// mark an email delivered when it was not — that timestamp is what stops the
+// reminder job sending twice.
+const ZEPTOMAIL_URL = 'https://api.zeptomail.com/v1.1/email';
+
+const sendPromoEmail = async ({ to, toName, subject, html, text }) => {
+  const { zeptomailToken, mailFrom, mailFromName } = config.promo;
+  if (!zeptomailToken || !mailFrom) {
+    logger.warn({ to, subject }, 'ZeptoMail not configured — skipping promo email');
+    return false;
+  }
+
+  try {
+    await axios.post(
+      ZEPTOMAIL_URL,
+      {
+        from: { address: mailFrom, name: mailFromName },
+        to: [{ email_address: { address: to, ...(toName && { name: toName }) } }],
+        subject,
+        htmlbody: html,
+        ...(text && { textbody: text }),
+      },
+      {
+        headers: {
+          // ZeptoMail's scheme name, not a bearer token — the value already
+          // carries its own "Zoho-enczapikey " prefix.
+          Authorization: zeptomailToken.startsWith('Zoho-enczapikey')
+            ? zeptomailToken
+            : `Zoho-enczapikey ${zeptomailToken}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 15000,
+      },
+    );
+    return true;
+  } catch (err) {
+    logger.error(
+      { err: err.response?.data ?? err.message, to, subject },
+      'Failed to send promo email via ZeptoMail',
+    );
+    return false;
+  }
+};
+
 // Sent when an admin adds a new user (see api/users/controller.js). Deliberately
 // doesn't include the password the admin set — plaintext credentials in an
 // email are a real exposure if that inbox is ever compromised or forwarded.
@@ -52,4 +104,4 @@ const sendUserCreatedEmail = ({ email, name, roleName }) => sendEmail({
     + "<p>If you weren't expecting this, contact your administrator.</p>",
 });
 
-module.exports = { sendEmail, sendUserCreatedEmail };
+module.exports = { sendEmail, sendUserCreatedEmail, sendPromoEmail };

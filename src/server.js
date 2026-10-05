@@ -6,6 +6,8 @@ const logger = require('./utils/logger');
 const { connect, disconnect } = require('./db');
 const { seedDefaults: seedDefaultRoles } = require('./models/role');
 const { startSnapshotJob } = require('./services/assetSnapshot');
+// TEMPORARY - campaign only, remove with src/api/promo/.
+const { startPromoReminderJob } = require('./api/promo/reminderJob');
 
 const start = async () => {
   await connect();
@@ -14,6 +16,10 @@ const start = async () => {
   // Records fleet-wide asset counts on an interval. Nothing else writes
   // this history, so the dashboard activity chart is empty until this runs.
   const stopSnapshotJob = startSnapshotJob();
+
+  // Emails promo bookings an hour before their slot. Nothing else sends it,
+  // so a customer's only warning is gone if this is not running.
+  const stopPromoReminderJob = startPromoReminderJob();
 
   const app = createApp();
 
@@ -24,6 +30,7 @@ const start = async () => {
   const shutdown = async (signal) => {
     logger.info({ signal }, 'Shutting down');
     stopSnapshotJob();
+    stopPromoReminderJob();
     server.close(async () => {
       await disconnect();
       logger.info('Server closed');

@@ -138,6 +138,15 @@ const promoSignupSchema = new mongoose.Schema(
     // were accepted but never reached the sheet.
     sheet_synced: { type: Boolean, default: false, index: true },
     sheet_synced_at: { type: Date, default: null },
+
+    // Email delivery timestamps. These are the idempotency record, not
+    // decoration: the reminder job re-reads every upcoming booking on each
+    // tick, and reminder_email_sent_at is the only thing stopping a customer
+    // being emailed again every five minutes for the hour before their slot.
+    // Written only after a confirmed 2xx from the provider, so a send that
+    // failed is retried on the next tick rather than being silently dropped.
+    confirmation_email_sent_at: { type: Date, default: null },
+    reminder_email_sent_at: { type: Date, default: null, index: true },
   },
   { timestamps: true },
 );

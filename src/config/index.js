@@ -56,6 +56,14 @@ const schema = Joi.object({
   // signups are still stored and recoverable via POST /promo/resync once it is
   // configured. Remove this along with src/api/promo/ after the campaign.
   PROMO_SHEET_WEBHOOK_URL: Joi.string().uri().allow('').default(''),
+
+  // TEMPORARY — campaign only. ZeptoMail sends the signup confirmation and the
+  // one-hour reminder. Optional for the same reason as the sheet webhook: an
+  // unset token must not stop the service booting. Unset means the emails are
+  // skipped with a warning and the signup itself still succeeds.
+  ZEPTOMAIL_TOKEN: Joi.string().allow('').default(''),
+  PROMO_MAIL_FROM: Joi.string().email().allow('').default(''),
+  PROMO_MAIL_FROM_NAME: Joi.string().allow('').default('QORAY'),
 }).unknown(true);
 
 const { error, value: env } = schema.validate(process.env);
@@ -122,5 +130,8 @@ module.exports = {
   // TEMPORARY — campaign only, remove with src/api/promo/.
   promo: {
     sheetWebhookUrl: env.PROMO_SHEET_WEBHOOK_URL,
+    zeptomailToken: env.ZEPTOMAIL_TOKEN,
+    mailFrom: env.PROMO_MAIL_FROM,
+    mailFromName: env.PROMO_MAIL_FROM_NAME,
   },
 };
