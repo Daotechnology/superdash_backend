@@ -12,19 +12,41 @@ const PERIOD_TO_AGG = { today: '24h', '7d': '7d', '30d': '30d', '90d': '90d' };
 
 const CAP = 100;
 
-const toRow = (s, box, station, { type, occurredAtField, energyWh, takeSlotNo, returnSlotNo }) => ({
+// Statuses a swap session can actually have. The charge side has more
+// (abnormal, incomplete, active) because a charge is a process that meters
+// energy over time, while a swap is a single terminal event — it either
+// completed or it failed.
+//
+// This list is what stops a charge-only filter silently widening the swap
+// results: the aggregator's /swaps falls through to "every swap" on a status
+// it does not recognise, so asking for incomplete sessions would have
+// returned every swap ever alongside them.
+const SWAP_STATUSES = new Set(['completed', 'failed']);
+
+const toRow = (s, box, station, {
+  type, occurredAt, energyWh, takeSlotNo, returnSlotNo, source, sourceLabel, stopReason,
+}) => ({
   id: `${type}:${s.id}`,
   type,
   station_name: station?.name ?? null,
   box_label: box?.name ?? s.chargebox_id ?? s.cabinet_id ?? null,
   order_no: s.order_no || null,
   status: s.status,
-  occurred_at: s[occurredAtField],
+  occurred_at: occurredAt,
   duration_seconds: s.duration_seconds ?? 0,
   fail_reason: s.fail_reason || null,
   energy_wh: energyWh,
   take_slot_no: takeSlotNo,
   return_slot_no: returnSlotNo,
+  // Which platform started it: charger | superdash | qoraypay. Null for
+  // swaps, which have no equivalent concept yet — a swap cabinet is always
+  // operated at the cabinet.
+  source: source ?? null,
+  source_label: sourceLabel ?? null,
+  // The raw OCPP stop reason, kept alongside the status rather than folded
+  // into it: "PowerLoss" explains an abnormal session in a way the status
+  // word alone cannot.
+  stop_reason: stopReason ?? null,
 });
 
 const mapCharge = (s, boxByChargeBoxId, stationById) => {
@@ -32,10 +54,16 @@ const mapCharge = (s, boxByChargeBoxId, stationById) => {
   const station = box ? stationById.get(String(box.station_id)) : null;
   return toRow(s, box, station, {
     type: 'charge',
-    occurredAtField: 'stopped_at',
+    // A live or abandoned session has no stop, so the list would sort it to
+    // the bottom behind a null and show a blank date. Its start is the
+    // honest answer to "when did this happen".
+    occurredAt: s.stopped_at ?? s.started_at ?? null,
     energyWh: s.energy_wh ?? null,
     takeSlotNo: null,
     returnSlotNo: null,
+    source: s.source,
+    sourceLabel: s.source_label,
+    stopReason: s.stop_reason,
   });
 };
 
@@ -44,7 +72,7 @@ const mapSwap = (s, cabByCabinetId, stationById) => {
   const station = cab ? stationById.get(String(cab.station_id)) : null;
   return toRow(s, cab, station, {
     type: 'swap',
-    occurredAtField: 'occurred_at',
+    occurredAt: s.occurred_at ?? null,
     energyWh: null,
     takeSlotNo: s.take_slot_no ?? null,
     returnSlotNo: s.return_slot_no ?? null,
@@ -80,12 +108,16 @@ const listSessions = async (req, res) => {
   const swapParams = { cabinet_ids: cabinetIds.join(','), period: aggPeriod, limit: CAP, page: 1 };
   if (status) {
     chargeParams.status = status;
-    swapParams.status = status;
+    if (SWAP_STATUSES.has(status)) swapParams.status = status;
   }
+
+  // A status no swap can hold means the answer for swaps is "none", not
+  // "all of them" — so don't ask.
+  const wantSwaps = cabinetIds.length > 0 && (!status || SWAP_STATUSES.has(status));
 
   const [chargeSessions, swapSessions] = await Promise.all([
     callAggregator('charge-sessions', chargeParams),
-    cabinetIds.length ? callAggregator('swaps', swapParams) : Promise.resolve([]),
+    wantSwaps ? callAggregator('swaps', swapParams) : Promise.resolve([]),
   ]);
 
   const chargeBoxIds = [...new Set(chargeSessions.map((s) => s.chargebox_id).filter(Boolean))];
@@ -111,7 +143,11 @@ const listSessions = async (req, res) => {
   const q = typeof search === 'string' ? search.trim().toLowerCase() : '';
   if (q) combined = combined.filter((row) => matchesSearch(row, q));
 
-  combined.sort((a, b) => new Date(b.occurred_at) - new Date(a.occurred_at));
+  // Rows with no timestamp at all sort last instead of poisoning the
+  // comparator — new Date(null) - new Date(null) is NaN, and a NaN
+  // comparator leaves the whole array in an arbitrary order.
+  const at = (r) => (r.occurred_at ? new Date(r.occurred_at).getTime() : 0);
+  combined.sort((a, b) => at(b) - at(a));
   combined = combined.slice(0, CAP);
 
   return paginated(res, combined, { page: 1, limit: CAP, total: combined.length });
@@ -147,10 +183,16 @@ const iso = (w) => ({ since: w.since.toISOString(), until: w.until.toISOString()
 const foldCharge = (rows) => rows.reduce((a, r) => ({
   sessions: a.sessions + (r.session_count ?? 0),
   failed: a.failed + (r.failed_count ?? 0),
+  // Delivered energy but was cut short — a power cut, a reset, a
+  // de-authorisation. Counted apart from failed because the charge did its
+  // job; something interrupted it.
+  abnormal: a.abnormal + (r.abnormal_count ?? 0),
   incomplete: a.incomplete + (r.incomplete_count ?? 0),
   duration_s: a.duration_s + (r.duration_seconds ?? 0),
   energy_wh: a.energy_wh + (r.energy_wh ?? 0),
-}), { sessions: 0, failed: 0, incomplete: 0, duration_s: 0, energy_wh: 0 });
+}), {
+  sessions: 0, failed: 0, abnormal: 0, incomplete: 0, duration_s: 0, energy_wh: 0,
+});
 
 // CabinetStat.session_count counts swap.completed ONLY — failures live in
 // failed_count and are NOT included in it (unlike ChargeBoxStat above, which
@@ -185,7 +227,11 @@ const totalsFor = (chargeRows, swapRows) => {
     charge_sessions: charge.sessions,
     swap_sessions: swapSessions,
     failed,
+    abnormal: charge.abnormal,
     incomplete: charge.incomplete,
+    // Failure rate counts only sessions that delivered nothing. An abnormal
+    // session dispensed energy before being cut short, so folding it in here
+    // would report a working charger as failing.
     failure_rate_pct: pct(failed, sessions),
     energy_wh: charge.energy_wh,
     avg_duration_seconds: timedCharge > 0 ? Math.round(charge.duration_s / timedCharge) : null,
