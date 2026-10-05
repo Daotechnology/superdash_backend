@@ -20,36 +20,90 @@ const fetchAggregatorChargeBoxes = async ({ page = 1, limit = 200 } = {}) => {
 };
 
 // GET /charge-boxes?page=1&limit=200&attached=true
-// Default: every charge box the aggregator has ever seen connect, whether or
-// not it's been added to a station. attached=true narrows that down to only
-// the ones actually attached to a (charge) station — even if that's just one.
 //
-// Note: attached=true filters the fetched page in-app rather than joining on
-// the aggregator side, so `total`/`pages` reflect the filtered result, not a
-// true server-side count across every page. Fine at current fleet size
-// (comfortably under the default 200-row fetch); would need a real join if
-// the number of raw aggregator connections ever grows past that.
+// Returns the union of two sources, because neither is a complete answer to
+// "which charge boxes do we have".
+//
+//   registered  — rows in this service's ChargeBox collection: a charger
+//                 someone has attached to a station.
+//   seen        — what the aggregator reports, which it derives by grouping
+//                 its events collection by cabinet_id.
+//
+// The aggregator list alone is not a register of chargers, and treating it as
+// one is what made chargers disappear. Events carry a partial 7-day TTL on
+// ocpp.heartbeat, ocpp.connected, ocpp.disconnected and cabinet.status, so a
+// charger that connects and then sits idle without completing a session
+// produces nothing but expiring events: a week later it has none left and
+// drops out of the aggregator's list entirely. LAKJA02001 did exactly that —
+// configured, appeared once, then vanished. Meanwhile LAKJA4001 and
+// LAAAA01002 have not reported since July and still appear, because they once
+// recorded sessions and those events never expire. Visibility tracked event
+// retention rather than whether the charger exists.
+//
+// So a registered charge box is always listed, whether or not the aggregator
+// currently holds any events for it, and each row says which sources it came
+// from. attached=true narrows to registered rows only.
+//
+// Registered rows are listed per registration, not per charger id: the unique
+// index is { station_id, chargebox_id }, so the same charger can be attached
+// to two stations (LAEKY02001 is, today). Keying by id alone silently dropped
+// one of them from this list.
 const listChargeBoxes = async (req, res) => {
   const page = Number(req.query.page) || 1;
   const limit = Number(req.query.limit) || 200;
   const attachedOnly = req.query.attached === 'true';
 
-  const aggResponse = await fetchAggregatorChargeBoxes({ page, limit });
-  let chargeBoxes = Array.isArray(aggResponse?.data) ? aggResponse.data : [];
-  let meta = aggResponse?.meta ?? {};
+  // The aggregator being down must not blank out chargers we know about.
+  let seen = [];
+  try {
+    const aggResponse = await fetchAggregatorChargeBoxes({ page, limit });
+    seen = Array.isArray(aggResponse?.data) ? aggResponse.data : [];
+  } catch (_) {
+    seen = [];
+  }
+  const seenById = new Map(seen.map((c) => [c.cabinet_id, c]));
 
-  if (attachedOnly) {
-    const attached = await ChargeBox.find({}).select('chargebox_id station_id').lean();
-    const stationByBoxId = new Map(attached.map((b) => [b.chargebox_id, b.station_id.toString()]));
+  const registered = await ChargeBox.find({})
+    .populate('station_id', 'station_id name type')
+    .lean();
 
-    chargeBoxes = chargeBoxes
-      .filter((c) => stationByBoxId.has(c.cabinet_id))
-      .map((c) => ({ ...c, station_id: stationByBoxId.get(c.cabinet_id) }));
+  const rows = registered.map((b) => {
+    const live = seenById.get(b.chargebox_id);
+    return {
+      ...(live ?? {}),
+      id: b._id,
+      cabinet_id: b.chargebox_id,
+      chargebox_id: b.chargebox_id,
+      name: b.name,
+      provider: b.provider,
+      type: b.type,
+      price: b.price,
+      status: b.status,
+      station: b.station_id
+        ? { id: b.station_id._id, station_id: b.station_id.station_id, name: b.station_id.name }
+        : null,
+      registered: true,
+      // false means the aggregator holds no events for it right now — either
+      // it has never connected, or everything it sent has since expired.
+      seen_by_aggregator: Boolean(live),
+    };
+  });
 
-    meta = { page: 1, limit: chargeBoxes.length || limit, total: chargeBoxes.length };
+  if (!attachedOnly) {
+    // Chargers the aggregator has seen that nobody has attached to a station.
+    const registeredIds = new Set(registered.map((b) => b.chargebox_id));
+    seen
+      .filter((c) => !registeredIds.has(c.cabinet_id))
+      .forEach((c) => rows.push({
+        ...c,
+        chargebox_id: c.cabinet_id,
+        station: null,
+        registered: false,
+        seen_by_aggregator: true,
+      }));
   }
 
-  return paginated(res, chargeBoxes, { page: meta.page ?? page, limit: meta.limit ?? limit, total: meta.total ?? chargeBoxes.length });
+  return paginated(res, rows, { page: 1, limit: rows.length || limit, total: rows.length });
 };
 
 // Build ISO since/until params for current + previous period windows.
