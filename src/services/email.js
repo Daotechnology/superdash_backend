@@ -3,54 +3,36 @@
 const axios = require('axios');
 const config = require('../config');
 const logger = require('../utils/logger');
+const tpl = require('./emailTemplate');
 
-const MAILGUN_BASE_URL = 'https://api.mailgun.net/v3';
-
-// Fire-and-forget by design — the same pattern as services/audit.js. A user
-// gets created (or any other feature that calls this) regardless of whether
-// the email actually goes out; a Mailgun outage must never block or fail
-// the request that triggered it. Callers don't await this for that reason.
-const sendEmail = async ({ to, subject, text, html }) => {
-  const { apiKey, domain, from } = config.mailgun;
-  if (!apiKey || !domain || !from) {
-    logger.warn({ to, subject }, 'Mailgun not configured — skipping email send');
-    return;
-  }
-
-  const body = new URLSearchParams({
-    from, to, subject, text, ...(html && { html }),
-  });
-
-  try {
-    await axios.post(`${MAILGUN_BASE_URL}/${domain}/messages`, body, {
-      auth: { username: 'api', password: apiKey },
-      timeout: 10000,
-    });
-  } catch (err) {
-    logger.error(
-      { err: err.response?.data ?? err.message, to, subject },
-      'Failed to send email via Mailgun',
-    );
-  }
-};
-
-// TEMPORARY — campaign only, remove with src/api/promo/.
-//
-// A second transport rather than a replacement for Mailgun above: the campaign
-// sends from noreply@qoraymobility.com through ZeptoMail, while the existing
-// account emails keep going out on the Mailgun domain they already use. Mixing
-// the two would mean re-verifying a sending domain mid-campaign for no gain.
-//
-// Returns true only on a confirmed send. Unlike sendEmail this reports its
-// outcome, because the promo callers record a sent-at timestamp and must not
-// mark an email delivered when it was not — that timestamp is what stops the
-// reminder job sending twice.
 const ZEPTOMAIL_URL = 'https://api.zeptomail.com/v1.1/email';
 
-const sendPromoEmail = async ({ to, toName, subject, html, text }) => {
-  const { zeptomailToken, mailFrom, mailFromName } = config.promo;
-  if (!zeptomailToken || !mailFrom) {
-    logger.warn({ to, subject }, 'ZeptoMail not configured — skipping promo email');
+/**
+ * Sends one transactional email through ZeptoMail.
+ *
+ * This is the only outbound mail transport in the service. It replaced
+ * Mailgun on 2026-10-06: account mail used to go out from the Mailgun
+ * gabbihealth.com domain, so a new colleague's first message from SuperDash
+ * arrived from a company they had never heard of. Everything now sends from
+ * noreply@qoraymobility.com (MAIL_FROM).
+ *
+ * `from`/`fromName` override the service default. The campaign uses that to
+ * send under its own display name; nothing else should need it.
+ *
+ * Returns true only on a confirmed send, so callers that record a sent-at
+ * timestamp cannot mark an email delivered when it was not — that timestamp is
+ * what stops the promo reminder job sending twice. Never throws: email is a
+ * best-effort side effect and must not fail the request that triggered it.
+ */
+const sendMail = async ({
+  to, toName, subject, html, text, from, fromName,
+}) => {
+  const { zeptomailToken } = config.mail;
+  const address = from || config.mail.from;
+  const name = fromName || config.mail.fromName;
+
+  if (!zeptomailToken || !address) {
+    logger.warn({ to, subject }, 'ZeptoMail not configured — skipping email send');
     return false;
   }
 
@@ -58,7 +40,7 @@ const sendPromoEmail = async ({ to, toName, subject, html, text }) => {
     await axios.post(
       ZEPTOMAIL_URL,
       {
-        from: { address: mailFrom, name: mailFromName },
+        from: { address, name },
         to: [{ email_address: { address: to, ...(toName && { name: toName }) } }],
         subject,
         htmlbody: html,
@@ -66,8 +48,9 @@ const sendPromoEmail = async ({ to, toName, subject, html, text }) => {
       },
       {
         headers: {
-          // ZeptoMail's scheme name, not a bearer token — the value already
-          // carries its own "Zoho-enczapikey " prefix.
+          // ZeptoMail's own scheme name, not a bearer token. The configured
+          // value usually already carries the "Zoho-enczapikey " prefix, so
+          // adding it unconditionally would produce it twice.
           Authorization: zeptomailToken.startsWith('Zoho-enczapikey')
             ? zeptomailToken
             : `Zoho-enczapikey ${zeptomailToken}`,
@@ -80,28 +63,65 @@ const sendPromoEmail = async ({ to, toName, subject, html, text }) => {
   } catch (err) {
     logger.error(
       { err: err.response?.data ?? err.message, to, subject },
-      'Failed to send promo email via ZeptoMail',
+      'Failed to send email via ZeptoMail',
     );
     return false;
   }
 };
 
-// Sent when an admin adds a new user (see api/users/controller.js). Deliberately
-// doesn't include the password the admin set — plaintext credentials in an
-// email are a real exposure if that inbox is ever compromised or forwarded.
-// The admin is expected to share the password with the new user directly,
-// out of band.
-const sendUserCreatedEmail = ({ email, name, roleName }) => sendEmail({
-  to: email,
-  subject: 'Your superdash account has been created',
-  text: `Hi ${name},\n\n`
-    + `An administrator has created a superdash account for you (${email}), with the "${roleName}" role.\n\n`
-    + 'Your administrator will share your password with you separately. Once you have it, log in at the superdash dashboard.\n\n'
-    + "If you weren't expecting this, contact your administrator.",
-  html: `<p>Hi ${name},</p>`
-    + `<p>An administrator has created a superdash account for you (<b>${email}</b>), with the "<b>${roleName}</b>" role.</p>`
-    + '<p>Your administrator will share your password with you separately. Once you have it, log in at the superdash dashboard.</p>'
-    + "<p>If you weren't expecting this, contact your administrator.</p>",
+// TEMPORARY — campaign only, remove with src/api/promo/.
+//
+// Kept as a named wrapper so the promo module can send under its own
+// from-address without knowing anything about transports. config.promo.mailFrom
+// falls back to MAIL_FROM, so deleting the campaign's env vars with the module
+// leaves this harmless even if a caller lingers.
+const sendPromoEmail = ({
+  to, toName, subject, html, text,
+}) => sendMail({
+  to,
+  toName,
+  subject,
+  html,
+  text,
+  from: config.promo.mailFrom,
+  fromName: config.promo.mailFromName,
 });
 
-module.exports = { sendEmail, sendUserCreatedEmail, sendPromoEmail };
+/**
+ * Sent when an admin adds a new user (see api/users/controller.js).
+ *
+ * Deliberately does not include the password the admin set — plaintext
+ * credentials in an email are a real exposure if that inbox is ever
+ * compromised or forwarded. The admin shares the password out of band.
+ *
+ * Not awaited by its caller: a user gets created whether or not the email goes
+ * out, and a ZeptoMail outage must never fail the request that created them.
+ */
+const sendUserCreatedEmail = ({ email, name, roleName }) => {
+  const title = 'Your SuperDash account is ready';
+
+  const html = tpl.shell(title, [
+    tpl.paragraph(`Hi ${tpl.esc(name)},`),
+    tpl.paragraph('An administrator has created a SuperDash account for you.'),
+    tpl.detailTable([
+      tpl.detailRow('Email', email),
+      tpl.detailRow('Role', roleName),
+    ]),
+    tpl.paragraph('Your administrator will share your password with you separately. Once you have it, you can sign in to the SuperDash dashboard.'),
+    tpl.paragraph(`<span style="color:${tpl.MUTED};">If you weren't expecting this, please contact your administrator.</span>`),
+  ].join(''));
+
+  const text = `Hi ${name},\n\n`
+    + 'An administrator has created a SuperDash account for you.\n\n'
+    + `Email: ${email}\n`
+    + `Role: ${roleName}\n\n`
+    + 'Your administrator will share your password with you separately. '
+    + 'Once you have it, you can sign in to the SuperDash dashboard.\n\n'
+    + "If you weren't expecting this, please contact your administrator.\n";
+
+  return sendMail({
+    to: email, toName: name, subject: title, html, text,
+  });
+};
+
+module.exports = { sendMail, sendUserCreatedEmail, sendPromoEmail };

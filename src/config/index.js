@@ -40,13 +40,19 @@ const schema = Joi.object({
   QORAY_PAY_BASE_URL: Joi.string().uri().default('https://payment-admin-api.qoraymobility.com/api/v1'),
   QORAY_PAY_API_KEY: Joi.string().allow('').default(''),
 
+  // Transactional email, sent through ZeptoMail (Zoho).
+  //
   // Optional — email sending is a best-effort side effect (see
   // services/email.js), never a startup requirement. Unset means emails are
   // skipped with a warning log instead of failing the request that
   // triggered them.
-  MAILGUN_API_KEY: Joi.string().allow('').default(''),
-  MAILGUN_DOMAIN_NAME: Joi.string().allow('').default(''),
-  MAILGUN_FROM: Joi.string().allow('').default(''),
+  //
+  // Replaced Mailgun on 2026-10-06. Account mail used to go out from the
+  // Mailgun gabbihealth.com domain, which is not a domain Qoray staff
+  // recognise as their own employer's — a new colleague's first message from
+  // us arrived from a company they had never heard of.
+  MAIL_FROM: Joi.string().email().allow('').default(''),
+  MAIL_FROM_NAME: Joi.string().allow('').default('Qoray Mobility'),
 
   // TEMPORARY — Independence Day campaign (October 2026). Google Apps Script
   // Web App /exec URL that appends each signup to the live sheet the station
@@ -57,13 +63,18 @@ const schema = Joi.object({
   // configured. Remove this along with src/api/promo/ after the campaign.
   PROMO_SHEET_WEBHOOK_URL: Joi.string().uri().allow('').default(''),
 
-  // TEMPORARY — campaign only. ZeptoMail sends the signup confirmation and the
-  // one-hour reminder. Optional for the same reason as the sheet webhook: an
-  // unset token must not stop the service booting. Unset means the emails are
-  // skipped with a warning and the signup itself still succeeds.
+  // The ZeptoMail credential, shared by account mail and the campaign. Not
+  // promo-specific despite where it was introduced — it is the transport for
+  // everything this service sends. Optional for the same reason as the sheet
+  // webhook: an unset token must not stop the service booting.
   ZEPTOMAIL_TOKEN: Joi.string().allow('').default(''),
+
+  // TEMPORARY — campaign only. Let the campaign send under its own
+  // from-address and display name; both fall back to MAIL_FROM /
+  // MAIL_FROM_NAME when unset, so deleting them with the promo module leaves
+  // account mail working.
   PROMO_MAIL_FROM: Joi.string().email().allow('').default(''),
-  PROMO_MAIL_FROM_NAME: Joi.string().allow('').default('QORAY'),
+  PROMO_MAIL_FROM_NAME: Joi.string().allow('').default(''),
 }).unknown(true);
 
 const { error, value: env } = schema.validate(process.env);
@@ -121,17 +132,18 @@ module.exports = {
     apiKey: env.QORAY_PAY_API_KEY,
   },
 
-  mailgun: {
-    apiKey: env.MAILGUN_API_KEY,
-    domain: env.MAILGUN_DOMAIN_NAME,
-    from: env.MAILGUN_FROM,
+  mail: {
+    zeptomailToken: env.ZEPTOMAIL_TOKEN,
+    from: env.MAIL_FROM,
+    fromName: env.MAIL_FROM_NAME,
   },
 
   // TEMPORARY — campaign only, remove with src/api/promo/.
   promo: {
     sheetWebhookUrl: env.PROMO_SHEET_WEBHOOK_URL,
-    zeptomailToken: env.ZEPTOMAIL_TOKEN,
-    mailFrom: env.PROMO_MAIL_FROM,
-    mailFromName: env.PROMO_MAIL_FROM_NAME,
+    // Falls back to the service-wide sender, so the campaign needs its own
+    // identity configured only if it actually wants a different one.
+    mailFrom: env.PROMO_MAIL_FROM || env.MAIL_FROM,
+    mailFromName: env.PROMO_MAIL_FROM_NAME || env.MAIL_FROM_NAME,
   },
 };
