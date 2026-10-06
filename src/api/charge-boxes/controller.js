@@ -346,30 +346,63 @@ const getChargeSessionDetail = async (req, res) => {
   }
 };
 
-
-// resolveChargeBoxForWrite is resolveChargeBox with the ambiguity closed off.
-//
-// chargebox_id is only unique per station (see the compound index in
-// models/station.js), so the same physical charger can legitimately appear
-// under two stations — LAEKY02001 is registered at both MAST-CH-001 and
-// FEPAHO-CH-001 today. findOne() then returns whichever Mongo hands back
-// first, which is tolerable for a read but not for an edit, a move or a
-// delete: the caller would be changing one of two records with no way to know
-// which. Writes therefore refuse the ambiguous lookup and ask for the _id.
-const resolveChargeBoxForWrite = async (cbid) => {
+/**
+ * Resolves which charge box registration a write targets.
+ *
+ * A registration is "this charger, at that station". chargebox_id is unique
+ * only per station (see the compound index in models/station.js), so the same
+ * physical charger can legitimately appear under two — LAEKY02001 and
+ * LAAAA01002 are each registered twice today. A bare findOne() would return
+ * whichever Mongo handed back first, which is tolerable for a read and not for
+ * an edit, a move or a delete: the caller would be changing one of two records
+ * with no way to know which.
+ *
+ * `cbid` is either the record _id, which already identifies one row, or the
+ * charger's OCPP id, which does not. `stationId` qualifies the second form and
+ * is how a caller says which attachment they mean — "remove LAEKY02001 from
+ * MAST-CH-001" rather than "remove LAEKY02001 and hope". Without it an
+ * ambiguous lookup is still refused, now naming the stations rather than only
+ * the record ids, because the station is what the caller actually knows.
+ */
+const resolveChargeBoxForWrite = async (cbid, stationId) => {
   const mongoose = require('mongoose');
+
   if (mongoose.Types.ObjectId.isValid(cbid) && cbid.length === 24) {
-    return ChargeBox.findOne({ _id: cbid });
+    const byId = await ChargeBox.findOne({ _id: cbid });
+    if (!byId || !stationId) return byId;
+
+    // Both given: they must agree. Silently ignoring a station that does not
+    // match the record would delete something the caller did not name, which
+    // is the exact failure this parameter exists to prevent.
+    const station = await resolveStation(stationId);
+    if (!station || String(byId.station_id) !== String(station._id)) {
+      throw new BadRequestError(
+        `Record ${cbid} is not registered at ${stationId}. `
+        + 'Pass the record id alone, or a chargebox id with the station it is attached to.',
+      );
+    }
+    return byId;
+  }
+
+  if (stationId) {
+    const station = await resolveStation(stationId);
+    if (!station) throw new NotFoundError(`No station with id "${stationId}"`);
+
+    const match = await ChargeBox.findOne({ station_id: station._id, chargebox_id: cbid });
+    if (!match) {
+      throw new NotFoundError(`${cbid} is not registered at ${station.station_id}`);
+    }
+    return match;
   }
 
   const matches = await ChargeBox.find({ chargebox_id: cbid }).populate('station_id', 'station_id name');
   if (matches.length > 1) {
     const where = matches
-      .map((m) => `${m._id} (${m.station_id?.station_id ?? 'unknown station'})`)
+      .map((m) => `${m.station_id?.station_id ?? 'unknown station'} (record ${m._id})`)
       .join(', ');
     throw new BadRequestError(
       `${cbid} is registered at ${matches.length} stations, so this request is ambiguous. `
-      + `Retry using the record id: ${where}`,
+      + `Add ?station_id= to say which one: ${where}`,
     );
   }
   return matches[0] ?? null;
@@ -380,7 +413,7 @@ const resolveChargeBoxForWrite = async (cbid) => {
 // stations is PATCH /:cbid/station; chargebox_id is not editable at all
 // (see the note in schema.js).
 const updateChargeBox = async (req, res) => {
-  const chargeBox = await resolveChargeBoxForWrite(req.params.cbid);
+  const chargeBox = await resolveChargeBoxForWrite(req.params.cbid, req.query.station_id);
   if (!chargeBox) throw new NotFoundError('Charge box not found');
 
   Object.assign(chargeBox, req.body);
@@ -404,7 +437,10 @@ const updateChargeBox = async (req, res) => {
 // That is worth stating plainly because it is not reversible by halves: there
 // is no way to move the box but leave its history behind.
 const moveChargeBox = async (req, res) => {
-  const chargeBox = await resolveChargeBoxForWrite(req.params.cbid);
+  // from_station_id, not station_id: the body's station_id is where the box is
+  // going. One name for both ends of a move would be a mistake waiting to
+  // happen.
+  const chargeBox = await resolveChargeBoxForWrite(req.params.cbid, req.body.from_station_id);
   if (!chargeBox) throw new NotFoundError('Charge box not found');
 
   const target = await resolveStation(req.body.station_id);
@@ -445,19 +481,25 @@ const moveChargeBox = async (req, res) => {
   }, 'Charge box moved');
 };
 
-// DELETE /charge-boxes/:cbid
+// DELETE /charge-boxes/:cbid?station_id=...
 //
-// Removes the station attachment, which in this model is the whole record —
-// a ChargeBox row exists only to say "this charger belongs to that station".
+// Detaches a charger from a station. It does NOT delete a charger: SuperDash
+// never owned one. A ChargeBox row exists only to say "this charger belongs to
+// that station, is called X and costs Y", so removing the row removes the
+// registration and the local metadata, and nothing else.
 //
-// The sessions are NOT deleted and cannot be: they live in the aggregator,
+// The sessions are not deleted and cannot be: they live in the aggregator,
 // which learns about a charge box when it connects and keeps its history
-// regardless of what superdash knows. After this the box's sessions stop
-// being attributed to any station, and the box itself keeps appearing in
-// GET /charge-boxes (which lists what the aggregator has seen, not what is
-// registered here). Re-registering it against a station restores the link.
+// regardless of what SuperDash knows. Afterwards the box's sessions stop
+// resolving to a station name, and the charger still appears in
+// GET /charge-boxes flagged registered:false / seen_by_aggregator:true.
+// Re-registering it against a station restores the link, history included,
+// because the join is on chargebox_id and not on this row's id.
+//
+// station_id says which attachment to remove. It is required in practice for
+// any charger registered at more than one station, and harmless otherwise.
 const removeChargeBox = async (req, res) => {
-  const chargeBox = await resolveChargeBoxForWrite(req.params.cbid);
+  const chargeBox = await resolveChargeBoxForWrite(req.params.cbid, req.query.station_id);
   if (!chargeBox) throw new NotFoundError('Charge box not found');
 
   const from = await Station.findById(chargeBox.station_id).select('station_id name').lean();

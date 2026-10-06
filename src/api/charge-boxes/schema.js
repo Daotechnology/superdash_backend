@@ -31,9 +31,28 @@ const updateChargeBoxSchema = Joi.object({
 });
 
 // PATCH /charge-boxes/:cbid/station
+//
+// from_station_id names which registration to move, for a charger attached to
+// more than one station. Deliberately not called station_id — that is already
+// the destination here, and one name for both ends of a move is a mistake
+// waiting to happen.
 const moveChargeBoxSchema = Joi.object({
   station_id: Joi.string().trim().required()
     .messages({ 'any.required': 'station_id is required — the station to move this charge box to' }),
+  from_station_id: Joi.string().trim(),
 });
 
-module.exports = { updateChargeBoxSchema, moveChargeBoxSchema };
+// ?station_id= on PATCH /:cbid and DELETE /:cbid.
+//
+// Optional, because most chargers are registered once and naming the station
+// would be noise. It becomes the difference between a 400 and a successful
+// write only for a charger attached to more than one station — which, with
+// LAEKY02001 and LAAAA01002 both duplicated today, is not hypothetical.
+//
+// Accepts a station_id ("MAST-CH-001") or a station record id; resolveStation
+// handles either.
+const chargeBoxQualifierSchema = Joi.object({
+  station_id: Joi.string().trim().max(64),
+});
+
+module.exports = { updateChargeBoxSchema, moveChargeBoxSchema, chargeBoxQualifierSchema };

@@ -7,7 +7,9 @@ const {
   updateChargeBox, moveChargeBox, removeChargeBox,
 } = require('./controller');
 const { validate } = require('../../middlewares/validate');
-const { updateChargeBoxSchema, moveChargeBoxSchema } = require('./schema');
+const {
+  updateChargeBoxSchema, moveChargeBoxSchema, chargeBoxQualifierSchema,
+} = require('./schema');
 const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
@@ -25,8 +27,18 @@ router.post('/:cbid/commands/:cmd', chargeBoxCommand);
 // Writes. The station move is its own route rather than a field on the
 // update body: it re-attributes every session the box has recorded, which
 // is not something to do by accident while correcting a name.
-router.patch('/:cbid', validate(updateChargeBoxSchema), updateChargeBox);
+//
+// :cbid is a record id or a chargebox id. The latter does not identify a row
+// on its own — the unique index is { station_id, chargebox_id } — so these
+// take ?station_id= to say which attachment is meant. See
+// resolveChargeBoxForWrite.
+router.patch(
+  '/:cbid',
+  validate(chargeBoxQualifierSchema, 'query'),
+  validate(updateChargeBoxSchema),
+  updateChargeBox,
+);
 router.patch('/:cbid/station', validate(moveChargeBoxSchema), moveChargeBox);
-router.delete('/:cbid', removeChargeBox);
+router.delete('/:cbid', validate(chargeBoxQualifierSchema, 'query'), removeChargeBox);
 
 module.exports = router;
