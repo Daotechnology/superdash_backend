@@ -9,6 +9,8 @@ const { NotFoundError, ConflictError, BadRequestError } = require('../../utils/e
 const { success, created, noContent } = require('../../utils/response');
 const { recordAudit } = require('../../services/audit');
 const { sendUserCreatedEmail } = require('../../services/email');
+const { revokeAllForUser } = require('../../models/refreshToken');
+const logger = require('../../utils/logger');
 
 const SALT_ROUNDS = 12;
 
@@ -136,6 +138,19 @@ const updateUser = async (req, res) => {
   await user.save();
   await user.populate('role_id');
 
+  // Suspension has to end the user's sessions, not just stop future logins.
+  // Their access token is a stateless JWT that stays valid until it expires,
+  // so revoking the refresh tokens is what actually puts a ceiling on how long
+  // a suspended account keeps working — without this, "suspended" means
+  // "suspended in up to JWT_EXPIRES_IN".
+  if (changes.status === 'suspended') {
+    const ended = await revokeAllForUser(user._id, 'user_suspended');
+    logger.info(
+      { user_id: String(user._id), sessions_ended: ended.modifiedCount ?? 0 },
+      'revoked refresh tokens for suspended user',
+    );
+  }
+
   const action = changes.status === 'suspended' ? 'user.suspended'
     : changes.status === 'active' ? 'user.reactivated'
     : 'user.updated';
@@ -160,6 +175,11 @@ const deleteUser = async (req, res) => {
   }
   const user = await User.findByIdAndDelete(req.params.id);
   if (!user) throw new NotFoundError('User not found');
+
+  // The refresh path would reject these anyway once it fails to load the user,
+  // but revoking here means a deleted account's tokens are dead the moment it
+  // is deleted rather than the next time someone tries to use one.
+  await revokeAllForUser(user._id, 'admin');
 
   recordAudit({
     actor: req.user,

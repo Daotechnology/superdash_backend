@@ -29,4 +29,25 @@ const strictLimiter = rateLimit({
   statusCode: StatusCodes.TOO_MANY_REQUESTS,
 });
 
-module.exports = { defaultLimiter, strictLimiter };
+// POST /auth/refresh needs its own ceiling, between the other two.
+//
+// strictLimiter (10 per 15 min) is right for login, where a human types a
+// password, and wrong here. Refreshes are made by software, once per access
+// token lifetime, by every signed-in client — and an office behind one NAT
+// shares an IP. Twenty people on 15-minute access tokens produce twenty
+// refreshes per window from one address, which strictLimiter would reject as
+// an attack. Generous enough for a floor of staff, still far below what
+// guessing a 256-bit token would need.
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many token refreshes, please try again shortly.',
+  },
+  statusCode: StatusCodes.TOO_MANY_REQUESTS,
+});
+
+module.exports = { defaultLimiter, strictLimiter, refreshLimiter };

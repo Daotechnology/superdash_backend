@@ -20,7 +20,20 @@ const schema = Joi.object({
   DATABASE_URL: Joi.string().required(),
 
   JWT_SECRET: Joi.string().min(32).required(),
+
+  // Access token lifetime. Still 7d so that adding refresh tokens did not sign
+  // everyone out — nothing breaks for a client that has not learned to refresh
+  // yet. Drop this to 15m once the frontend handles a 401 by calling
+  // POST /auth/refresh and retrying; that is the point at which refresh tokens
+  // start paying for themselves, because until then a stolen access token is
+  // still good for a week and no amount of revocation on our side touches it.
   JWT_EXPIRES_IN: Joi.string().default('7d'),
+
+  // Refresh token lifetime, and therefore the maximum length of one login
+  // session — it is an absolute deadline set at login and deliberately NOT
+  // extended by rotation (see models/refreshToken.js issue()). A user active
+  // every day signs in again every 30 days.
+  REFRESH_TOKEN_EXPIRES_IN_DAYS: Joi.number().integer().min(1).max(365).default(30),
 
   ADMIN_API_KEY: Joi.string().min(16).required(),
 
@@ -111,6 +124,7 @@ module.exports = {
   jwt: {
     secret: env.JWT_SECRET,
     expiresIn: env.JWT_EXPIRES_IN,
+    refreshExpiresInDays: env.REFRESH_TOKEN_EXPIRES_IN_DAYS,
   },
 
   admin: {
