@@ -6,6 +6,7 @@ const { created, success, paginated } = require('../../utils/response');
 const { BadRequestError, ConflictError } = require('../../utils/errors');
 const { pushToSheet } = require('./sheet');
 const { sendConfirmation } = require('./emails');
+const { notifyTeam } = require('./teamAlert');
 const {
   PromoSignup,
   STATIONS,
@@ -218,6 +219,12 @@ const submitSignup = async (req, res) => {
       await signup.save();
     }
   }
+
+  // Every active SuperDash user hears about every submission, qualified or
+  // not. Deliberately NOT awaited: one email per staff member is several
+  // ZeptoMail round trips the applicant should not sit through, and
+  // notifyTeam never rejects, so it cannot fail this request either.
+  notifyTeam(signup);
 
   // The applicant is told the outcome and why. The reason is not sensitive,
   // and "you have already claimed this" is far better than a generic refusal
