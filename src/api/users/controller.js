@@ -30,6 +30,7 @@ const shapeUser = (user) => {
     role: role ? { id: role._id, name: role.name } : null,
     regions: user.regions ?? [],
     region_label: user.regions?.length ? user.regions.join(', ') : 'All regions',
+    station_ids: user.station_ids ?? [],
     status: user.status,
     presence: user.status === 'active' ? (isOnline ? 'online' : 'offline') : null,
     last_login_at: user.last_login_at,

@@ -6,18 +6,24 @@ const {
   listCabinets, getCabinet, addCabinet, updateCabinet, deleteCabinet,
   listChargeBoxes, addChargeBox, updateChargeBox, deleteChargeBox,
   listAvailableCabinets, getStationAnalytics, listStationFaults, listStationSessions, getSwapDetail,
+  listStationAdmins, assignStationAdmins, unassignStationAdmin,
 } = require('./controller');
 const {
-  createStationSchema, updateStationSchema,
+  assignAdminsSchema, createStationSchema, updateStationSchema,
   createCabinetSchema, updateCabinetSchema,
   createChargeBoxSchema, updateChargeBoxSchema,
 } = require('./schema');
 const { validate } = require('../../middlewares/validate');
 const { authenticate, requirePermission } = require('../../middlewares/auth');
+const { loadStationScope, guardStationParam } = require('../../middlewares/stationScope');
 
 const router = Router();
 
-router.use(authenticate, requirePermission('stations:manage'));
+router.use(authenticate, requirePermission('stations:manage'), loadStationScope);
+
+// Every /:id route is limited to the stations assigned to the caller — see
+// middlewares/stationScope.js. Wildcard admins pass through untouched.
+router.param('id', guardStationParam);
 
 // Stations
 router.get('/', listStations);
@@ -30,6 +36,13 @@ router.get('/available-cabinets', listAvailableCabinets);
 router.get('/:id', getStation);
 router.patch('/:id', validate(updateStationSchema), updateStation);
 router.delete('/:id', deleteStation);
+
+// Station admins — who is assigned to this station. Changing the assignment
+// also needs users:manage: a scoped station manager must not be able to hand
+// their stations to someone else, or take on more of them.
+router.get('/:id/admins', listStationAdmins);
+router.post('/:id/admins', requirePermission('users:manage'), validate(assignAdminsSchema), assignStationAdmins);
+router.delete('/:id/admins/:userId', requirePermission('users:manage'), unassignStationAdmin);
 
 // Analytics + sessions + faults (aggregator-backed)
 router.get('/:id/analytics', getStationAnalytics);

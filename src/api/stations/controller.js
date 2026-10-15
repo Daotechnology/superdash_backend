@@ -1,7 +1,11 @@
 'use strict';
 
 const axios = require('axios');
+const mongoose = require('mongoose');
 const { Station, Cabinet, ChargeBox } = require('../../models/station');
+const { User } = require('../../models/user');
+const { stationScopeFilter } = require('../../middlewares/stationScope');
+const { recordAudit } = require('../../services/audit');
 const { NotFoundError, BadRequestError, ConflictError } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
 const { geocode } = require('../../utils/geocoder');
@@ -90,7 +94,7 @@ const STATUS_MAP = { active: 'active', degraded: 'maintenance', offline: 'inacti
 
 const listStations = async (req, res) => {
   const { type, status: statusFilter, period = '7d' } = req.query;
-  const filter = {};
+  const filter = stationScopeFilter(req);
   if (type) filter.type = type;
   if (statusFilter && statusFilter !== 'all' && STATUS_MAP[statusFilter]) {
     filter.status = STATUS_MAP[statusFilter];
@@ -160,12 +164,17 @@ const stationsSummary = async (req, res) => {
   const { period = '7d' } = req.query;
   const { current, prev, days } = buildPeriodParams(period);
 
+  // Scoped callers get totals over their own stations only — the tiles must
+  // not reveal the size of the network they can't see.
+  const scope = stationScopeFilter(req);
+  const cabinetFilter = req.stationScope === null ? {} : { station_id: { $in: req.stationScope } };
+
   const [totalStations, degradedCount, offlineCount, allCabinets, newStations] = await Promise.all([
-    Station.countDocuments(),
-    Station.countDocuments({ status: 'maintenance' }),
-    Station.countDocuments({ status: 'inactive' }),
-    Cabinet.find({}).lean(),
-    Station.countDocuments({ createdAt: { $gte: new Date(current.since), $lte: new Date(current.until) } }),
+    Station.countDocuments(scope),
+    Station.countDocuments({ ...scope, status: 'maintenance' }),
+    Station.countDocuments({ ...scope, status: 'inactive' }),
+    Cabinet.find(cabinetFilter).lean(),
+    Station.countDocuments({ ...scope, createdAt: { $gte: new Date(current.since), $lte: new Date(current.until) } }),
   ]);
 
   const totalCabinets = allCabinets.length;
@@ -278,6 +287,13 @@ const createStation = async (req, res) => {
   body.location = await withCoordinates(body.location);
 
   const station = await Station.create(body);
+
+  // A scoped user would otherwise create a station and immediately lose
+  // sight of it, so the creator is assigned to what they create.
+  if (req.stationScope !== null) {
+    await User.updateOne({ _id: req.user.id }, { $addToSet: { station_ids: station._id } });
+  }
+
   return created(res, station, 'Station created');
 };
 
@@ -309,6 +325,7 @@ const deleteStation = async (req, res) => {
   await Promise.all([
     Cabinet.deleteMany({ station_id: station._id }),
     ChargeBox.deleteMany({ station_id: station._id }),
+    User.updateMany({ station_ids: station._id }, { $pull: { station_ids: station._id } }),
     station.deleteOne(),
   ]);
 
@@ -668,6 +685,89 @@ const getSwapDetail = async (req, res) => {
   return success(res, event.data);
 };
 
+// ── Station admins ───────────────────────────────────────────────────────────
+// Assignment lives on the user (User.station_ids) and is enforced by
+// middlewares/stationScope.js. It only restricts users without the '*'
+// wildcard; a wildcard Admin can be assigned but still sees every station.
+
+const shapeAdmin = (user) => ({
+  id: user._id,
+  name: user.name,
+  email: user.email,
+  role: user.role_id ? { id: user.role_id._id, name: user.role_id.name } : null,
+  status: user.status,
+  unrestricted: (user.role_id?.permissions ?? []).includes('*'),
+});
+
+const findStationAdmins = (stationId) =>
+  User.find({ station_ids: stationId })
+    .select('name email role_id status')
+    .populate('role_id', 'name permissions')
+    .sort({ name: 1 })
+    .lean();
+
+// GET /stations/:id/admins
+const listStationAdmins = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+
+  const admins = await findStationAdmins(station._id);
+  return success(res, admins.map(shapeAdmin));
+};
+
+// POST /stations/:id/admins  { user_ids: [...] } — adds to the existing
+// assignment; users already assigned are left as they are.
+const assignStationAdmins = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+
+  const { user_ids: userIds } = req.body;
+  const users = await User.find({ _id: { $in: userIds } }).select('email').lean();
+  if (users.length !== userIds.length) {
+    const found = new Set(users.map((u) => String(u._id)));
+    const missing = userIds.filter((id) => !found.has(id));
+    throw new NotFoundError(`User not found: ${missing.join(', ')}`);
+  }
+
+  await User.updateMany({ _id: { $in: userIds } }, { $addToSet: { station_ids: station._id } });
+
+  recordAudit({
+    actor: req.user,
+    action: 'station.admins_assigned',
+    targetType: 'station',
+    targetId: station._id,
+    targetLabel: station.name,
+    metadata: { users: users.map((u) => u.email) },
+  });
+
+  const admins = await findStationAdmins(station._id);
+  return success(res, admins.map(shapeAdmin), 'Admins assigned');
+};
+
+// DELETE /stations/:id/admins/:userId
+const unassignStationAdmin = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+  if (!mongoose.Types.ObjectId.isValid(req.params.userId)) throw new NotFoundError('User not found');
+
+  const user = await User.findOneAndUpdate(
+    { _id: req.params.userId, station_ids: station._id },
+    { $pull: { station_ids: station._id } },
+  ).select('email').lean();
+  if (!user) throw new NotFoundError('User is not assigned to this station');
+
+  recordAudit({
+    actor: req.user,
+    action: 'station.admin_unassigned',
+    targetType: 'station',
+    targetId: station._id,
+    targetLabel: station.name,
+    metadata: { user: user.email },
+  });
+
+  return noContent(res);
+};
+
 // ── Aggregator proxy ─────────────────────────────────────────────────────────
 
 // Maps superdash provider names to the OEM identifiers used by the aggregator.
@@ -701,4 +801,5 @@ module.exports = {
   listChargeBoxes, addChargeBox, updateChargeBox, deleteChargeBox,
   listAvailableCabinets,
   getStationAnalytics, listStationFaults, listStationSessions, getSwapDetail,
+  listStationAdmins, assignStationAdmins, unassignStationAdmin,
 };

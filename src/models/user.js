@@ -20,6 +20,11 @@ const userSchema = new mongoose.Schema(
     // filtering "users covering Lagos" stays a real query, not string
     // matching against a display label.
     regions: { type: [String], default: [] },
+    // Stations this user may see and manage. Only enforced for users without
+    // the '*' wildcard (see middlewares/stationScope.js): a wildcard Admin
+    // sees every station whatever is stored here, and anyone else sees only
+    // these — an empty list means no stations at all, not all of them.
+    station_ids: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Station' }], default: [], index: true },
     status: { type: String, enum: ['pending', 'active', 'suspended'], default: 'pending' },
     last_login_at: { type: Date, default: null },
     last_active_at: { type: Date, default: null },

@@ -55,7 +55,12 @@ const updateChargeBoxSchema = Joi.object({
   status: Joi.string().valid('active', 'inactive', 'maintenance'),
 });
 
+const assignAdminsSchema = Joi.object({
+  user_ids: Joi.array().items(Joi.string().trim().length(24).hex()).min(1).unique().required(),
+});
+
 module.exports = {
+  assignAdminsSchema,
   createStationSchema,
   updateStationSchema,
   createCabinetSchema,
