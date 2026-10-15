@@ -19,4 +19,9 @@ const updateUserSchema = Joi.object({
   status: Joi.string().valid('active', 'suspended'),
 });
 
-module.exports = { createUserSchema, updateUserSchema };
+// Replaces the user's whole assignment; an empty list unassigns everything.
+const setUserStationsSchema = Joi.object({
+  station_ids: Joi.array().items(objectId).unique().required(),
+});
+
+module.exports = { createUserSchema, updateUserSchema, setUserStationsSchema };

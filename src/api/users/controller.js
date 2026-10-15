@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const userModel = require('../../models/user');
 const { User, ACTIVE_WINDOW_MS } = require('../../models/user');
 const { Role } = require('../../models/role');
+const { Station } = require('../../models/station');
 const { AuditLog } = require('../../models/auditLog');
 const { NotFoundError, ConflictError, BadRequestError } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
@@ -192,6 +193,54 @@ const deleteUser = async (req, res) => {
   return noContent(res);
 };
 
+// Assignment only restricts users without the '*' wildcard (see
+// middlewares/stationScope.js) — `unrestricted` tells the UI that this
+// user's role sees every station whatever is assigned.
+const shapeUserStations = (user, stations) => ({
+  user_id: user._id,
+  unrestricted: (user.role_id?.permissions ?? []).includes('*'),
+  stations: stations.map((s) => ({
+    id: s._id, name: s.name, station_id: s.station_id, type: s.type, status: s.status,
+  })),
+});
+
+// GET /users/:id/stations
+const getUserStations = async (req, res) => {
+  const user = await User.findById(req.params.id).select('station_ids role_id').populate('role_id').lean();
+  if (!user) throw new NotFoundError('User not found');
+
+  const stations = await Station.find({ _id: { $in: user.station_ids ?? [] } }).sort({ name: 1 }).lean();
+  return success(res, shapeUserStations(user, stations));
+};
+
+// PUT /users/:id/stations  { station_ids: [...] }
+const setUserStations = async (req, res) => {
+  const user = await User.findById(req.params.id).populate('role_id');
+  if (!user) throw new NotFoundError('User not found');
+
+  const { station_ids: stationIds } = req.body;
+  const stations = await Station.find({ _id: { $in: stationIds } }).sort({ name: 1 }).lean();
+  if (stations.length !== stationIds.length) {
+    const found = new Set(stations.map((s) => String(s._id)));
+    throw new NotFoundError(`Station not found: ${stationIds.filter((id) => !found.has(id)).join(', ')}`);
+  }
+
+  user.station_ids = stationIds;
+  await user.save();
+
+  recordAudit({
+    actor: req.user,
+    action: 'user.stations_updated',
+    targetType: 'user',
+    targetId: user._id,
+    targetLabel: user.email,
+    metadata: { stations: stations.map((s) => s.station_id) },
+  });
+
+  return success(res, shapeUserStations(user, stations), 'Stations updated');
+};
+
 module.exports = {
   getUsersSummary, listUsers, getUser, createUser, updateUser, deleteUser,
+  getUserStations, setUserStations,
 };

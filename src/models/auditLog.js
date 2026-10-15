@@ -16,6 +16,9 @@ const ACTIONS = [
   'role.created',
   'role.updated',
   'role.deleted',
+  'user.stations_updated',
+  'station.admins_assigned',
+  'station.admin_unassigned',
 ];
 
 const auditLogSchema = new mongoose.Schema(
@@ -24,7 +27,7 @@ const auditLogSchema = new mongoose.Schema(
     actor_name: { type: String, required: true },
     actor_email: { type: String, required: true },
     action: { type: String, enum: ACTIONS, required: true },
-    target_type: { type: String, enum: ['user', 'role'], required: true },
+    target_type: { type: String, enum: ['user', 'role', 'station'], required: true },
     target_id: { type: mongoose.Schema.Types.ObjectId, required: true },
     target_label: { type: String, required: true },
     // Free-form detail per action, e.g. { from_role: 'Operator', to_role: 'Admin' }
