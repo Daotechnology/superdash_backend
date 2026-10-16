@@ -99,16 +99,28 @@ const CHARGER_STATUS = {
  * has ever connected and when it was last heard from. Chargers and swap
  * cabinets share it.
  */
+//
+// Paged, because the aggregator caps every page at 100 rows whatever limit is
+// asked for. Reading one page of "500" silently dropped every device past the
+// hundredth — 81 trackers sort ahead of the chargers, so LAEKY02001 was never
+// seen at all and always reported unknown.
+const LIVENESS_PAGE = 100;
+const LIVENESS_MAX_PAGES = 20;
+
 const getDeviceLiveness = () => cached('liveness', async () => {
-  const res = await callAggregator('cabinets', { limit: 500, page: 1 });
-  const rows = Array.isArray(res) ? res : (res?.data ?? []);
   const map = new Map();
-  for (const row of rows) {
-    map.set(row.cabinet_id, {
-      last_seen: row.last_seen ?? null,
-      first_seen: row.first_seen ?? null,
-      oem: row.oem ?? null,
-    });
+  for (let page = 1; page <= LIVENESS_MAX_PAGES; page += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const res = await callAggregator('cabinets', { limit: LIVENESS_PAGE, page });
+    const rows = Array.isArray(res) ? res : (res?.data ?? []);
+    for (const row of rows) {
+      map.set(row.cabinet_id, {
+        last_seen: row.last_seen ?? null,
+        first_seen: row.first_seen ?? null,
+        oem: row.oem ?? null,
+      });
+    }
+    if (rows.length < LIVENESS_PAGE) break;
   }
   return map;
 });
