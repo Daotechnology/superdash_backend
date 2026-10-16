@@ -8,6 +8,7 @@ const { callAggregatorPost } = require('../../utils/aggregatorClient');
 const { Station, ChargeBox } = require('../../models/station');
 const { getChargeBoxAvailability } = require('../../services/chargeBoxAvailability');
 const { attachStartDetails } = require('../../services/chargeStartLink');
+const { liveSession } = require('../../services/liveSessions');
 const { ChargeStart } = require('../../models/chargeStart');
 const { Fleet, FleetAsset } = require('../../models/fleet');
 const { startCommandSchema } = require('./schema');
@@ -390,6 +391,20 @@ const listChargeSessions = async (req, res) => {
   });
 };
 
+// GET /charge-boxes/sessions/live/:id
+// One live session by its id (from /stations/:id/sessions/live), in its
+// current state: charging, ended (with stopped_session_id — the id of the
+// completed session in /charge-boxes/sessions/:id) or stale. For a screen that
+// stays live, subscribe over /ws/sessions instead — see services/liveSocket.js.
+const getLiveSession = async (req, res) => {
+  try {
+    return success(res, await liveSession(req.params.id));
+  } catch (err) {
+    if (err.statusCode === 404) throw new NotFoundError('Charge session not found');
+    throw err;
+  }
+};
+
 // GET /charge-boxes/sessions/:id
 // :id is the session's id from listChargeSessions (the correlation ID of its
 // charging.session_stopped event).
@@ -575,6 +590,7 @@ const removeChargeBox = async (req, res) => {
 };
 
 module.exports = {
+  getLiveSession,
   listChargeBoxes,
   getChargeBox,
   getChargeBoxSummary,

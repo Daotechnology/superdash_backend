@@ -7,6 +7,7 @@ const {
   listChargeBoxes, addChargeBox, updateChargeBox, deleteChargeBox,
   listAvailableCabinets, getStationAnalytics, listStationFaults, listStationSessions, getSwapDetail,
   listStationAdmins, assignStationAdmins, unassignStationAdmin,
+  listLiveSessions,
 } = require('./controller');
 const {
   assignAdminsSchema, createStationSchema, updateStationSchema,
@@ -48,6 +49,8 @@ router.delete('/:id/admins/:userId', requirePermission('users:manage'), unassign
 router.get('/:id/analytics', getStationAnalytics);
 router.get('/:id/faults', listStationFaults);
 router.get('/:id/sessions', listStationSessions);
+// Before /:id/sessions/:sessionId, or "live" would be taken for a session id.
+router.get('/:id/sessions/live', listLiveSessions);
 router.get('/:id/sessions/:sessionId', getSwapDetail);
 
 // Cabinets (swap stations)

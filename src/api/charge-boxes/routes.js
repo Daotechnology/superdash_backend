@@ -4,7 +4,7 @@ const { Router } = require('express');
 const {
   listChargeBoxes, getChargeBox, getChargeBoxSummary,
   chargeBoxCommand, listChargeSessions, getChargeSessionDetail,
-  updateChargeBox, moveChargeBox, removeChargeBox,
+  updateChargeBox, moveChargeBox, removeChargeBox, getLiveSession,
 } = require('./controller');
 const { validate } = require('../../middlewares/validate');
 const {
@@ -19,6 +19,7 @@ router.use(authenticate, requirePermission('charge_boxes:manage'));
 // Static routes must come before /:cbid.
 router.get('/summary', getChargeBoxSummary);
 router.get('/sessions', listChargeSessions);
+router.get('/sessions/live/:id', getLiveSession);
 router.get('/sessions/:id', getChargeSessionDetail);
 router.get('/', listChargeBoxes);
 router.get('/:cbid', getChargeBox);

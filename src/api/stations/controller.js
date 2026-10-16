@@ -12,6 +12,7 @@ const { geocode } = require('../../utils/geocoder');
 const config = require('../../config');
 const { ensureMaintenanceTask } = require('../../services/maintenanceLink');
 const { getChargeBoxAvailability } = require('../../services/chargeBoxAvailability');
+const { liveSessionsForStation } = require('../../services/liveSessions');
 
 // ── Station ID generator ─────────────────────────────────────────────────────
 // Produces human-readable IDs like IKEJ-SW-001, LAGI-CH-003
@@ -776,6 +777,19 @@ const unassignStationAdmin = async (req, res) => {
   return noContent(res);
 };
 
+// ── Live charging sessions ───────────────────────────────────────────────────
+
+// GET /stations/:id/sessions/live
+// What is charging at this station right now. For a screen that stays live,
+// subscribe over /ws/sessions instead of polling — see services/liveSocket.js.
+const listLiveSessions = async (req, res) => {
+  const station = await Station.findById(req.params.id).lean();
+  if (!station) throw new NotFoundError('Station not found');
+  if (station.type !== 'charge') throw new BadRequestError('Live charging sessions only exist at charge stations');
+
+  return success(res, await liveSessionsForStation(station));
+};
+
 // ── Aggregator proxy ─────────────────────────────────────────────────────────
 
 // Maps superdash provider names to the OEM identifiers used by the aggregator.
@@ -810,4 +824,5 @@ module.exports = {
   listAvailableCabinets,
   getStationAnalytics, listStationFaults, listStationSessions, getSwapDetail,
   listStationAdmins, assignStationAdmins, unassignStationAdmin,
+  listLiveSessions,
 };
