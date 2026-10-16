@@ -6,6 +6,7 @@ const { paginated, success } = require('../../utils/response');
 const { NotFoundError, BadRequestError } = require('../../utils/errors');
 const { callAggregatorPost } = require('../../utils/aggregatorClient');
 const { Station, ChargeBox } = require('../../models/station');
+const { getChargeBoxAvailability } = require('../../services/chargeBoxAvailability');
 
 // Bluesky charge boxes are never pre-registered — the aggregator learns
 // about a charge box the moment it connects and sends its first event.
@@ -213,11 +214,16 @@ const resolveChargeBox = (cbid) => {
 };
 
 // GET /charge-boxes/:cbid?period=30d
+// Includes the live nozzles (`connectors`) and the box's `availability`
+// rollup — see services/chargeBoxAvailability.js. `status` stays the
+// administrative active/inactive/maintenance setting.
 const getChargeBox = async (req, res) => {
-  const chargeBox = await resolveChargeBox(req.params.cbid);
-  if (!chargeBox) throw new NotFoundError('Charge box not found');
+  const found = await resolveChargeBox(req.params.cbid);
+  if (!found) throw new NotFoundError('Charge box not found');
 
   const { period = '30d' } = req.query;
+  const availability = (await getChargeBoxAvailability([found.chargebox_id])).get(found.chargebox_id);
+  const chargeBox = { ...found, ...availability };
 
   try {
     const { data: detail } = await axios.get(`${config.aggregator.baseUrl}/api/v1/chargebox-detail`, {

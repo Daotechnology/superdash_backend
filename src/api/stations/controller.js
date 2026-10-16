@@ -11,6 +11,7 @@ const { success, created, noContent } = require('../../utils/response');
 const { geocode } = require('../../utils/geocoder');
 const config = require('../../config');
 const { ensureMaintenanceTask } = require('../../services/maintenanceLink');
+const { getChargeBoxAvailability } = require('../../services/chargeBoxAvailability');
 
 // ── Station ID generator ─────────────────────────────────────────────────────
 // Produces human-readable IDs like IKEJ-SW-001, LAGI-CH-003
@@ -471,6 +472,7 @@ const listChargeBoxes = async (req, res) => {
   const chargeBoxes = await ChargeBox.find({ station_id: station._id }).sort({ createdAt: -1 }).lean();
 
   let statsMap = {};
+  const availabilityMap = await getChargeBoxAvailability(chargeBoxes.map((c) => c.chargebox_id));
   if (chargeBoxes.length > 0) {
     const chargeBoxIds = chargeBoxes.map((c) => c.chargebox_id);
     const { period = '30d' } = req.query;
@@ -492,8 +494,14 @@ const listChargeBoxes = async (req, res) => {
     const stat = statsMap[c.chargebox_id] || {};
     const sessionCount = stat.session_count ?? 0;
     const failedCount = stat.failed_count ?? 0;
+    const live = availabilityMap.get(c.chargebox_id);
     return {
       ...c,
+      // available (at least one nozzle free) | in_use (all taken) |
+      // out_of_service | offline | unknown — see services/chargeBoxAvailability.
+      availability: live.availability,
+      connectors_total: live.connectors_total,
+      connectors_available: live.connectors_available,
       sessions: sessionCount,
       failed_count: failedCount,
       kwh: stat.energy_wh != null ? +(stat.energy_wh / 1000).toFixed(1) : 0,
