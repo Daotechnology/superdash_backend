@@ -3,10 +3,15 @@
 const axios = require('axios');
 const config = require('../../config');
 const { paginated, success } = require('../../utils/response');
-const { NotFoundError, BadRequestError } = require('../../utils/errors');
+const { NotFoundError, BadRequestError, ValidationError } = require('../../utils/errors');
 const { callAggregatorPost } = require('../../utils/aggregatorClient');
 const { Station, ChargeBox } = require('../../models/station');
 const { getChargeBoxAvailability } = require('../../services/chargeBoxAvailability');
+const { attachStartDetails } = require('../../services/chargeStartLink');
+const { ChargeStart } = require('../../models/chargeStart');
+const { Fleet, FleetAsset } = require('../../models/fleet');
+const { startCommandSchema } = require('./schema');
+const logger = require('../../utils/logger');
 
 // Bluesky charge boxes are never pre-registered — the aggregator learns
 // about a charge box the moment it connects and sends its first event.
@@ -268,6 +273,10 @@ const OPS_ID_TAG = 'SUPERDASH-OPS';
 //   - restart: no body needed — always a Hard reset; the aggregator refuses
 //     if a charging session is currently active (same safety posture as the
 //     tracker immobilize command refusing while the asset is moving).
+//
+// start also takes optional fleet_id, asset_id (tracker) and battery_level,
+// recorded as a ChargeStart and attached to the session it produces — see
+// models/chargeStart.js and services/chargeStartLink.js.
 const chargeBoxCommand = async (req, res) => {
   const chargeBox = await resolveChargeBox(req.params.cbid);
   if (!chargeBox) throw new NotFoundError('Charge box not found');
@@ -279,16 +288,61 @@ const chargeBoxCommand = async (req, res) => {
     throw new BadRequestError(`Commands not supported for provider: ${chargeBox.provider}`);
   }
 
-  const body = { charge_point_id: chargeBox.chargebox_id };
-  if (cmd === 'start') {
-    if (req.body?.connector_id == null) throw new BadRequestError('connector_id is required');
-    body.connector_id = req.body.connector_id;
-    body.id_tag = OPS_ID_TAG;
+  if (cmd !== 'start') {
+    const data = await callAggregatorPost(`${chargeBox.provider}/commands/${cmd}`, { charge_point_id: chargeBox.chargebox_id });
+    return success(res, data);
   }
 
-  const data = await callAggregatorPost(`${chargeBox.provider}/commands/${cmd}`, body);
+  const { error, value: start } = startCommandSchema.validate(req.body ?? {}, { abortEarly: false, stripUnknown: true });
+  if (error) {
+    throw new ValidationError('Validation failed', error.details.map((d) => ({
+      field: d.path.join('.'),
+      message: d.message.replace(/['"]/g, ''),
+    })));
+  }
 
-  return success(res, data);
+  // Resolved before the command goes out: a bad fleet or a tracker in some
+  // other fleet must refuse the start, not be discovered after the charger
+  // is already running.
+  let fleetId = start.fleet_id ?? null;
+  if (fleetId && !(await Fleet.exists({ _id: fleetId }))) throw new NotFoundError('Fleet not found');
+  if (start.asset_id) {
+    const asset = await FleetAsset.findOne({ asset_id: start.asset_id }).select('fleet_id').lean();
+    const assetFleet = asset?.fleet_id ? String(asset.fleet_id) : null;
+    if (fleetId && assetFleet && assetFleet !== fleetId) {
+      throw new BadRequestError(`Tracker ${start.asset_id} belongs to fleet ${assetFleet}, not ${fleetId}`);
+    }
+    fleetId = fleetId ?? assetFleet;
+  }
+
+  const data = await callAggregatorPost(`${chargeBox.provider}/commands/start`, {
+    charge_point_id: chargeBox.chargebox_id,
+    connector_id: start.connector_id,
+    id_tag: OPS_ID_TAG,
+  });
+
+  // The charger has already been told to start, so failing to save the
+  // details must not turn a working start into an error. Logged instead.
+  let startRequestId = null;
+  try {
+    const record = await ChargeStart.create({
+      chargebox_id: chargeBox.chargebox_id,
+      charge_box_ref: chargeBox._id,
+      station_id: chargeBox.station_id ?? null,
+      connector_id: start.connector_id,
+      charger_type: chargeBox.type,
+      fleet_id: fleetId,
+      asset_id: start.asset_id ?? null,
+      battery_level: start.battery_level ?? null,
+      command_status: data?.data?.status ?? null,
+      started_by: { id: req.user?.id ?? null, name: req.user?.name ?? null, email: req.user?.email ?? null },
+    });
+    startRequestId = String(record._id);
+  } catch (err) {
+    logger.error({ err, chargebox_id: chargeBox.chargebox_id }, 'failed to record charge start details');
+  }
+
+  return success(res, { ...data, start_request_id: startRequestId, fleet_id: fleetId });
 };
 
 // Resolve a station by either its MongoDB _id or its human-readable
@@ -329,7 +383,7 @@ const listChargeSessions = async (req, res) => {
     timeout: 15000,
   });
 
-  return paginated(res, result.data ?? [], {
+  return paginated(res, await attachStartDetails(result.data ?? []), {
     page: result.meta?.page ?? Number(page),
     limit: result.meta?.limit ?? Number(limit),
     total: result.meta?.total ?? 0,
@@ -345,7 +399,8 @@ const getChargeSessionDetail = async (req, res) => {
       headers: { 'X-Api-Key': config.aggregator.apiKey },
       timeout: 10000,
     });
-    return success(res, result.data);
+    const [session] = await attachStartDetails([result.data]);
+    return success(res, session);
   } catch (err) {
     if (err.response?.status === 404) throw new NotFoundError('Charge session not found');
     throw err;

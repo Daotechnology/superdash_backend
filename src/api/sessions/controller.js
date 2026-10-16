@@ -2,6 +2,7 @@
 
 const { paginated, success } = require('../../utils/response');
 const { callAggregator } = require('../../utils/aggregatorClient');
+const { attachStartDetails } = require('../../services/chargeStartLink');
 const { Station, Cabinet, ChargeBox } = require('../../models/station');
 
 // Screenshot period tabs -> what the aggregator's periodSince actually
@@ -25,6 +26,7 @@ const SWAP_STATUSES = new Set(['completed', 'failed']);
 
 const toRow = (s, box, station, {
   type, occurredAt, energyWh, takeSlotNo, returnSlotNo, source, sourceLabel, stopReason, startSoc, endSoc,
+  startDetails,
 }) => ({
   id: `${type}:${s.id}`,
   type,
@@ -52,6 +54,9 @@ const toRow = (s, box, station, {
   // AC charger, and any DC charger not sampling it) and for swaps.
   start_soc: startSoc ?? null,
   end_soc: endSoc ?? null,
+  // Fleet, tracker and battery level recorded when the charge was started
+  // from SuperDash; null otherwise. See services/chargeStartLink.js.
+  start_details: startDetails ?? null,
 });
 
 const mapCharge = (s, boxByChargeBoxId, stationById) => {
@@ -71,6 +76,7 @@ const mapCharge = (s, boxByChargeBoxId, stationById) => {
     stopReason: s.stop_reason,
     startSoc: s.start_soc,
     endSoc: s.end_soc,
+    startDetails: s.start_details,
   });
 };
 
@@ -123,7 +129,7 @@ const listSessions = async (req, res) => {
   const wantSwaps = cabinetIds.length > 0 && (!status || SWAP_STATUSES.has(status));
 
   const [chargeSessions, swapSessions] = await Promise.all([
-    callAggregator('charge-sessions', chargeParams),
+    callAggregator('charge-sessions', chargeParams).then(attachStartDetails),
     wantSwaps ? callAggregator('swaps', swapParams) : Promise.resolve([]),
   ]);
 

@@ -55,4 +55,19 @@ const chargeBoxQualifierSchema = Joi.object({
   station_id: Joi.string().trim().max(64),
 });
 
-module.exports = { updateChargeBoxSchema, moveChargeBoxSchema, chargeBoxQualifierSchema };
+// POST /charge-boxes/:cbid/commands/start
+//
+// Only connector_id is required, so a start without the new details still
+// works exactly as before. asset_id is the tracker's device id; when it is
+// given without fleet_id, the fleet is taken from the tracker's assignment.
+// battery_level is the vehicle's state of charge (%) before charging — on a
+// DC charger that reports SoC, the charger's own reading takes precedence.
+const startCommandSchema = Joi.object({
+  connector_id: Joi.number().integer().min(1).required(),
+  fleet_id: Joi.string().trim().length(24).hex().allow(null),
+  asset_id: Joi.string().trim().min(1).max(100).allow(null),
+  battery_level: Joi.number().min(0).max(100).allow(null),
+});
+
+module.exports = {
+  startCommandSchema, updateChargeBoxSchema, moveChargeBoxSchema, chargeBoxQualifierSchema };
