@@ -2,6 +2,7 @@
 
 const { success, paginated } = require('../../utils/response');
 const { FleetAsset } = require('../../models/fleet');
+const { NotFoundError, ConflictError } = require('../../utils/errors');
 const { callAggregatorRaw, callAggregator, callAggregatorPost } = require('../../utils/aggregatorClient');
 
 // GET /trackers/summary
@@ -93,7 +94,10 @@ const listTrackers = async (req, res) => {
 // user/owner-of-asset concept anywhere in the system yet.
 const buildAssetDetail = async (deviceId, t) => {
   const assetId = t.device_id ?? deviceId;
-  const meta = await FleetAsset.findOne({ asset_id: assetId }).populate('fleet_id', 'name').lean();
+  const meta = await FleetAsset.findOne({ asset_id: assetId }).populate('fleet_id', 'name type').lean();
+  const fleet = meta?.fleet_id
+    ? { id: meta.fleet_id._id.toString(), name: meta.fleet_id.name, type: meta.fleet_id.type }
+    : null;
 
   return {
     asset_id: t.device_id ?? null,
@@ -112,12 +116,46 @@ const buildAssetDetail = async (deviceId, t) => {
     custom_name: meta?.asset_name ?? null,
     vehicle_name: meta?.vehicle_name ?? null,
     internal_asset_id: meta?.internal_asset_id ?? null,
-    fleet_id: meta?.fleet_id?._id?.toString() ?? null,
-    fleet_name: meta?.fleet_id?.name ?? null,
+    fleet_id: fleet?.id ?? null,
+    fleet_name: fleet?.name ?? null,
+    fleet,
     maintenance_flagged: meta?.maintenance_flagged ?? false,
     maintenance_note: meta?.maintenance_note ?? null,
     owner: null,
   };
+};
+
+const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// GET /trackers/by-name/:name
+// One tracker looked up by name (e.g. EPE-307K) instead of its device id —
+// an exact, case-insensitive match against either the tracker-reported name
+// or the custom name set in the Fleet Asset module. A tracker belongs to at
+// most one fleet (FleetAsset.fleet_id is a single ref), so `fleet` is one
+// object or null. A name shared by several trackers is refused with 409
+// rather than answered with whichever came first.
+const getTrackerByName = async (req, res) => {
+  const name = req.params.name.trim();
+  const lowered = name.toLowerCase();
+
+  const [d, renamed] = await Promise.all([
+    callAggregator('trackers', {}),
+    FleetAsset.find({ asset_name: { $regex: `^${escapeRegex(name)}$`, $options: 'i' } })
+      .select('asset_id')
+      .lean(),
+  ]);
+  const renamedIds = new Set(renamed.map((m) => m.asset_id));
+
+  const matches = (d.trackers ?? []).filter((t) => t.device_id
+    && ((t.device_name ?? '').toLowerCase() === lowered || renamedIds.has(t.device_id)));
+
+  if (!matches.length) throw new NotFoundError(`No tracker named ${name}`);
+  if (matches.length > 1) {
+    const ids = matches.map((t) => t.device_id).join(', ');
+    throw new ConflictError(`${matches.length} trackers are named ${name} (asset ids: ${ids})`);
+  }
+
+  return success(res, await buildAssetDetail(matches[0].device_id, matches[0]));
 };
 
 // PATCH /trackers/:id
@@ -424,6 +462,7 @@ const getTrackerReport = async (req, res) => {
 module.exports = {
   getTrackerSummary,
   listTrackers,
+  getTrackerByName,
   updateTrackerAsset,
   postImmobilize,
   postResume,

@@ -4,6 +4,7 @@ const { Router } = require('express');
 const {
   getTrackerSummary,
   listTrackers,
+  getTrackerByName,
   updateTrackerAsset,
   postImmobilize,
   postResume,
@@ -42,6 +43,7 @@ const command = requirePermission('trackers:command');
 // period stats) so there's one asset-details endpoint, not two.
 router.get('/summary', view, getTrackerSummary);
 router.get('/trips', view, getFleetTrips);
+router.get('/by-name/:name', view, getTrackerByName);
 router.get('/:id/history', view, getTrackerHistory);
 router.get('/:id/report', view, getTrackerReport);
 router.get('/:id/trips', view, getTrackerTrips);
