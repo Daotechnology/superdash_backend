@@ -24,7 +24,7 @@ const CAP = 100;
 const SWAP_STATUSES = new Set(['completed', 'failed']);
 
 const toRow = (s, box, station, {
-  type, occurredAt, energyWh, takeSlotNo, returnSlotNo, source, sourceLabel, stopReason,
+  type, occurredAt, energyWh, takeSlotNo, returnSlotNo, source, sourceLabel, stopReason, startSoc, endSoc,
 }) => ({
   id: `${type}:${s.id}`,
   type,
@@ -47,6 +47,11 @@ const toRow = (s, box, station, {
   // into it: "PowerLoss" explains an abnormal session in a way the status
   // word alone cannot.
   stop_reason: stopReason ?? null,
+  // Vehicle state of charge (%) before and after a charge, as the charger
+  // read it from the vehicle. Null when the charger doesn't report SoC (every
+  // AC charger, and any DC charger not sampling it) and for swaps.
+  start_soc: startSoc ?? null,
+  end_soc: endSoc ?? null,
 });
 
 const mapCharge = (s, boxByChargeBoxId, stationById) => {
@@ -64,6 +69,8 @@ const mapCharge = (s, boxByChargeBoxId, stationById) => {
     source: s.source,
     sourceLabel: s.source_label,
     stopReason: s.stop_reason,
+    startSoc: s.start_soc,
+    endSoc: s.end_soc,
   });
 };
 
