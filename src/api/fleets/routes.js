@@ -4,9 +4,10 @@ const { Router } = require('express');
 const {
   listFleets, createFleet, getFleet, updateFleet, deleteFleet,
   listUnassignedAssets, assignAssets, unassignAsset,
+  getChargeReportSummary, listChargeReport,
 } = require('./controller');
 const {
-  createFleetSchema, updateFleetSchema, assignAssetsSchema,
+  createFleetSchema, updateFleetSchema, assignAssetsSchema, chargeReportQuerySchema,
 } = require('./schema');
 const { validate } = require('../../middlewares/validate');
 const { authenticate, requirePermission } = require('../../middlewares/auth');
@@ -27,5 +28,9 @@ router.delete('/:id', deleteFleet);
 
 router.post('/:id/assets', validate(assignAssetsSchema), assignAssets);
 router.delete('/:id/assets/:assetId', unassignAsset);
+
+// EV Charge Report
+router.get('/:id/charge-report/summary', validate(chargeReportQuerySchema, 'query'), getChargeReportSummary);
+router.get('/:id/charge-report', validate(chargeReportQuerySchema, 'query'), listChargeReport);
 
 module.exports = router;

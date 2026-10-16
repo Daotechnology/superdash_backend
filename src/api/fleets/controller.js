@@ -4,6 +4,8 @@ const { Fleet, FleetAsset } = require('../../models/fleet');
 const { NotFoundError, ConflictError } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
 const { fetchAllTrackers } = require('../../services/trackerFeed');
+const report = require('../../services/fleetChargeReport');
+const { paginated } = require('../../utils/response');
 
 // ── Fleets ───────────────────────────────────────────────────────────────────
 
@@ -155,7 +157,44 @@ const unassignAsset = async (req, res) => {
   return noContent(res);
 };
 
+// ── EV Charge Report ─────────────────────────────────────────────────────────
+// Charges started from SuperDash for this fleet's vehicles — see
+// services/fleetChargeReport.js for what is and isn't attributable to a fleet.
+
+// GET /fleets/:id/charge-report/summary?period=&asset_id=&driver=&station_id=&status=
+const getChargeReportSummary = async (req, res) => {
+  const fleet = await Fleet.findById(req.params.id).lean();
+  if (!fleet) throw new NotFoundError('Fleet not found');
+
+  const all = await report.buildRows(fleet._id, req.query.period);
+  return success(res, {
+    period: req.query.period,
+    ...report.summarise(report.applyFilters(all, req.query)),
+    filters: await report.filterOptions(fleet._id, all),
+  });
+};
+
+// GET /fleets/:id/charge-report?period=&asset_id=&driver=&station_id=&status=&page=&limit=
+// format=csv returns every matching row (no paging) as a download.
+const listChargeReport = async (req, res) => {
+  const fleet = await Fleet.findById(req.params.id).lean();
+  if (!fleet) throw new NotFoundError('Fleet not found');
+
+  const rows = report.applyFilters(await report.buildRows(fleet._id, req.query.period), req.query);
+
+  if (req.query.format === 'csv') {
+    const name = `${fleet.name.replace(/[^A-Za-z0-9]+/g, '-')}-charge-report-${req.query.period}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    return res.send(report.toCsv(rows));
+  }
+
+  const { page, limit } = req.query;
+  return paginated(res, rows.slice((page - 1) * limit, page * limit), { page, limit, total: rows.length });
+};
+
 module.exports = {
+  getChargeReportSummary, listChargeReport,
   listFleets,
   createFleet,
   getFleet,

@@ -25,7 +25,22 @@ const updateAssetSchema = Joi.object({
   maintenance_note: Joi.string().trim().max(500).allow('', null),
 });
 
+// GET /fleets/:id/charge-report[/summary] — every filter optional.
+// status takes one value, a comma-separated list, or failed_or_incomplete.
+const chargeReportQuerySchema = Joi.object({
+  period: Joi.string().valid('24h', '7d', '30d', '90d').default('7d'),
+  asset_id: Joi.string().trim().max(100),
+  driver: Joi.string().trim().max(100),
+  station_id: Joi.string().trim().length(24).hex(),
+  status: Joi.string().trim().pattern(/^(completed|active|failed|incomplete|abnormal|failed_or_incomplete)(,(completed|active|failed|incomplete|abnormal|failed_or_incomplete))*$/)
+    .messages({ 'string.pattern.base': 'status must be completed, active, failed, incomplete, abnormal or failed_or_incomplete' }),
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(20),
+  format: Joi.string().valid('json', 'csv').default('json'),
+});
+
 module.exports = {
+  chargeReportQuerySchema,
   createFleetSchema,
   updateFleetSchema,
   assignAssetsSchema,
