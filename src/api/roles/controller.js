@@ -37,13 +37,24 @@ const listRoles = async (req, res) => {
   return success(res, roles.map((r) => shapeRole(r, countByRole[String(r._id)])));
 };
 
-// GET /roles/:id
+// GET /roles/:id — the role detail panel: the role, whether it is full
+// access, and every user assigned to it.
 const getRole = async (req, res) => {
   const role = await Role.findById(req.params.id).lean();
   if (!role) throw new NotFoundError('Role not found');
 
-  const userCount = await User.countDocuments({ role_id: role._id });
-  return success(res, shapeRole(role, userCount));
+  const users = await User.find({ role_id: role._id })
+    .select('name email status')
+    .sort({ name: 1, email: 1 })
+    .lean();
+
+  return success(res, {
+    ...shapeRole(role, users.length),
+    full_access: (role.permissions ?? []).includes('*'),
+    users: users.map((u) => ({
+      id: u._id, name: u.name ?? null, email: u.email, status: u.status,
+    })),
+  });
 };
 
 // POST /roles
