@@ -7,25 +7,25 @@ const {
 } = require('./controller');
 const { createUserSchema, updateUserSchema, setUserStationsSchema } = require('./schema');
 const { validate } = require('../../middlewares/validate');
-const { authenticate, requirePermission } = require('../../middlewares/auth');
+const { authenticate, requirePermission: can } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate, requirePermission('users:manage'));
+router.use(authenticate);
 
 // Static routes before ":id" — same ordering reason as elsewhere in this
 // codebase: Express matches by registration order.
-router.get('/summary', getUsersSummary);
+router.get('/summary', can('users.view'), getUsersSummary);
 
-router.get('/', listUsers);
-router.post('/', validate(createUserSchema), createUser);
-router.get('/:id', getUser);
-router.patch('/:id', validate(updateUserSchema), updateUser);
-router.delete('/:id', deleteUser);
+router.get('/', can('users.view'), listUsers);
+router.post('/', can('users.create'), validate(createUserSchema), createUser);
+router.get('/:id', can('users.view'), getUser);
+router.patch('/:id', can('users.edit'), validate(updateUserSchema), updateUser);
+router.delete('/:id', can('users.delete'), deleteUser);
 
 // Station assignment, from the user's side — the same data as
 // /stations/:id/admins (User.station_ids), for the Access Control screen.
-router.get('/:id/stations', getUserStations);
-router.put('/:id/stations', validate(setUserStationsSchema), setUserStations);
+router.get('/:id/stations', can('users.view'), getUserStations);
+router.put('/:id/stations', can('users.assign_stations'), validate(setUserStationsSchema), setUserStations);
 
 module.exports = router;

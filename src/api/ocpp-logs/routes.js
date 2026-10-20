@@ -6,7 +6,7 @@ const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate, requirePermission('ocpp_logs:view'));
+router.use(authenticate, requirePermission('ocpp_logs.view'));
 
 router.get('/:id', getOcppLog);
 router.get('/', listOcppLogs);

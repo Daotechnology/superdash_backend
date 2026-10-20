@@ -6,7 +6,7 @@ const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate, requirePermission('cabinets:manage'));
+router.use(authenticate, requirePermission('cabinets.command'));
 
 router.post('/:cid/commands/:cmd', cabinetCommand);
 

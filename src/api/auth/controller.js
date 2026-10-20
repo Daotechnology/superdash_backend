@@ -8,15 +8,23 @@ const refreshTokens = require('../../models/refreshToken');
 const { BadRequestError, UnauthorizedError, NotFoundError } = require('../../utils/errors');
 const { success, created } = require('../../utils/response');
 const { recordAudit } = require('../../services/audit');
+const { PERMISSIONS, normalize } = require('../../models/permissions');
 const logger = require('../../utils/logger');
 
 const SALT_ROUNDS = 12;
+
+const effectiveKeys = (perms = []) => (perms.includes('*') ? [...PERMISSIONS] : normalize(perms));
 
 const sanitize = (user) => ({
   id: user._id,
   email: user.email,
   name: user.name,
   role: user.role_id ? { id: user.role_id._id, name: user.role_id.name } : null,
+  // What this user may do, so the frontend can hide what they can't —
+  // per-action keys from GET /roles/permissions. A wildcard role gets every
+  // key plus is_super_admin, so the UI never has to special-case '*'.
+  permissions: effectiveKeys(user.role_id?.permissions),
+  is_super_admin: (user.role_id?.permissions ?? []).includes('*'),
   regions: user.regions ?? [],
   status: user.status,
   createdAt: user.createdAt,

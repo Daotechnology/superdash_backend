@@ -6,7 +6,7 @@ const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate, requirePermission('swap_boxes:view'));
+router.use(authenticate, requirePermission('swap_boxes.view'));
 
 router.get('/summary', getSwapBoxSummary);
 router.get('/providers', listProviders);

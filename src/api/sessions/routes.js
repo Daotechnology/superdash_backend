@@ -9,7 +9,7 @@ const router = Router();
 // Fleet-wide read-only visibility spanning charge boxes and swap cabinets —
 // same rationale as dashboard:view on GET /dashboard/overview, not either
 // resource's own manage permission.
-router.use(authenticate, requirePermission('dashboard:view'));
+router.use(authenticate, requirePermission('sessions.view'));
 
 router.get('/summary', getSessionsSummary);
 router.get('/', listSessions);

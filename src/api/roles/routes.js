@@ -6,20 +6,20 @@ const {
 } = require('./controller');
 const { createRoleSchema, updateRoleSchema } = require('./schema');
 const { validate } = require('../../middlewares/validate');
-const { authenticate, requirePermission } = require('../../middlewares/auth');
+const { authenticate, requirePermission: can } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate, requirePermission('roles:manage'));
+router.use(authenticate);
 
 // Static routes before ":id" — same ordering reason as elsewhere in this
 // codebase: Express matches by registration order.
-router.get('/permissions', getPermissionCatalog);
+router.get('/permissions', can('roles.view'), getPermissionCatalog);
 
-router.get('/', listRoles);
-router.post('/', validate(createRoleSchema), createRole);
-router.get('/:id', getRole);
-router.patch('/:id', validate(updateRoleSchema), updateRole);
-router.delete('/:id', deleteRole);
+router.get('/', can('roles.view'), listRoles);
+router.post('/', can('roles.create'), validate(createRoleSchema), createRole);
+router.get('/:id', can('roles.view'), getRole);
+router.patch('/:id', can('roles.edit'), validate(updateRoleSchema), updateRole);
+router.delete('/:id', can('roles.delete'), deleteRole);
 
 module.exports = router;

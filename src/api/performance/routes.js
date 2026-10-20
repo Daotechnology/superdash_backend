@@ -6,7 +6,7 @@ const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate, requirePermission('performance:view'));
+router.use(authenticate, requirePermission('performance.view'));
 
 router.get('/report', getPerformanceReport);
 

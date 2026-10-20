@@ -41,7 +41,7 @@ router.post('/signup', strictLimiter, validate(signupSchema), submitSignup);
 // documents after this feature is deleted — and would then fail validation the
 // next time one of those roles was saved. Not worth it for a campaign measured
 // in weeks.
-router.use(authenticate, requirePermission('dashboard:view'));
+router.use(authenticate, requirePermission('dashboard.view'));
 
 router.get('/signups', validate(listQuerySchema, 'query'), listSignups);
 router.post('/resync', resyncSheet);

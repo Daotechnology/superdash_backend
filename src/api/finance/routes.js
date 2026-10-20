@@ -16,7 +16,14 @@ const router = Router();
 // Driver PII, wallet balances and loan books — gated on its own permission
 // rather than dashboard:view, so granting fleet visibility never grants
 // access to drivers' money.
-router.use(authenticate, requirePermission('finance:view'));
+router.use(authenticate);
+
+// One permission per area of the finance module (models/permissions.js).
+// Every route below sits under exactly one of these prefixes.
+router.use('/drivers', requirePermission('finance.view_drivers'));
+router.use(['/swaps', '/charge-sessions', '/session-payments'], requirePermission('finance.view_sessions'));
+router.use('/loans', requirePermission('finance.view_loans'));
+router.use('/contributions', requirePermission('finance.view_contributions'));
 
 const list = validate(listQuerySchema, 'query');
 const byUser = validate(userIdParamSchema, 'params');

@@ -6,7 +6,7 @@ const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate, requirePermission('batteries:view'));
+router.use(authenticate, requirePermission('batteries.view'));
 
 router.get('/', listBatteries);
 router.get('/:batteryId', getBatteryDetail);

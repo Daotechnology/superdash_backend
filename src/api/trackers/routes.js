@@ -30,12 +30,11 @@ const router = Router();
 
 router.use(authenticate);
 
-// Two tiers, not one blanket permission: trackers:view covers read-only
-// dashboard access, trackers:command gates everything that either issues a
-// remote action to a physical vehicle or edits its Fleet Asset metadata —
-// a meaningfully higher trust tier than just looking at the map.
-const view = requirePermission('trackers:view');
-const command = requirePermission('trackers:command');
+// Viewing is one permission; every remote action on a physical vehicle is its
+// own, so a role can be trusted to request a position without being trusted
+// to stop an engine. See models/permissions.js.
+const view = requirePermission('trackers.view');
+const can = requirePermission;
 
 // Static routes before ":id" — Express matches by registration order, so
 // "/trips" must come first or it'd be swallowed by "/:id".
@@ -48,16 +47,16 @@ router.get('/:id/history', view, getTrackerHistory);
 router.get('/:id/report', view, getTrackerReport);
 router.get('/:id/trips', view, getTrackerTrips);
 router.get('/:id/timeline', view, getTrackerTimeline);
-router.post('/:id/immobilize', command, postImmobilize);
-router.post('/:id/resume', command, postResume);
-router.post('/:id/output', command, validate(outputControlSchema), postOutputControl);
-router.post('/:id/position-request', command, postPositionRequest);
-router.post('/:id/odometer', command, validate(odometerSchema), postOdometer);
-router.post('/:id/alarm/arm', command, postAlarmArm);
-router.post('/:id/alarm/disarm', command, postAlarmDisarm);
-router.post('/:id/voice-monitoring', command, postVoiceMonitoring);
-router.post('/:id/commands/custom', command, validate(customCommandSchema), postCustomCommand);
-router.patch('/:id', command, validate(updateAssetSchema), updateTrackerAsset);
+router.post('/:id/immobilize', can('trackers.immobilize'), postImmobilize);
+router.post('/:id/resume', can('trackers.immobilize'), postResume);
+router.post('/:id/output', can('trackers.output'), validate(outputControlSchema), postOutputControl);
+router.post('/:id/position-request', can('trackers.position_request'), postPositionRequest);
+router.post('/:id/odometer', can('trackers.odometer'), validate(odometerSchema), postOdometer);
+router.post('/:id/alarm/arm', can('trackers.alarm'), postAlarmArm);
+router.post('/:id/alarm/disarm', can('trackers.alarm'), postAlarmDisarm);
+router.post('/:id/voice-monitoring', can('trackers.voice_monitoring'), postVoiceMonitoring);
+router.post('/:id/commands/custom', can('trackers.custom_command'), validate(customCommandSchema), postCustomCommand);
+router.patch('/:id', can('trackers.edit'), validate(updateAssetSchema), updateTrackerAsset);
 router.get('/', view, listTrackers);
 
 module.exports = router;

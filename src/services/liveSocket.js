@@ -8,6 +8,7 @@ const logger = require('../utils/logger');
 const { User } = require('../models/user');
 const { Station } = require('../models/station');
 const { liveSessionsForStation, liveSession } = require('./liveSessions');
+const { hasPermission } = require('../middlewares/auth');
 
 // WebSocket feed for live charging sessions: wss://<host>/ws/sessions?token=<JWT>
 //
@@ -112,11 +113,6 @@ const resolveStation = (sid) => {
   return Station.findOne(filter).lean();
 };
 
-const hasPermission = (user, perm) => {
-  const perms = user.permissions ?? [];
-  return perms.includes('*') || perms.includes(perm);
-};
-
 // Same rule as the REST station routes (middlewares/stationScope.js): a user
 // without the wildcard only sees the stations assigned to them. Read fresh on
 // each subscribe so an assignment change applies without reconnecting.
@@ -142,8 +138,8 @@ const handleMessage = async (ws, raw) => {
   }
 
   if (stationId) {
-    if (!hasPermission(ws.user, 'stations:manage')) {
-      send(ws, { type: 'error', message: 'Missing required permission: stations:manage' });
+    if (!hasPermission(ws.user, 'sessions.view')) {
+      send(ws, { type: 'error', message: 'Missing required permission: sessions.view' });
       return;
     }
     const station = await resolveStation(stationId);
@@ -161,8 +157,8 @@ const handleMessage = async (ws, raw) => {
     ));
   }
 
-  if (!hasPermission(ws.user, 'charge_boxes:manage') && !hasPermission(ws.user, 'stations:manage')) {
-    send(ws, { type: 'error', message: 'Missing required permission: charge_boxes:manage' });
+  if (!hasPermission(ws.user, 'sessions.view')) {
+    send(ws, { type: 'error', message: 'Missing required permission: sessions.view' });
     return;
   }
   const key = `session:${sessionId}`;

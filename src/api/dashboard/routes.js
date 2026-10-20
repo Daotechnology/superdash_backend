@@ -12,7 +12,7 @@ router.use(authenticate);
 // any single resource permission. dashboard:view is its own read-only tier —
 // seeing fleet-wide counts and positions is a lower bar than managing
 // stations or commanding a vehicle, and shouldn't require either.
-const view = requirePermission('dashboard:view');
+const view = requirePermission('dashboard.view');
 
 router.get('/overview', view, getDashboardOverview);
 router.get('/assets', view, getDashboardAssets);

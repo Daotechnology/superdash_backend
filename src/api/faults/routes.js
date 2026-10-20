@@ -6,7 +6,7 @@ const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate, requirePermission('faults:manage'));
+router.use(authenticate, requirePermission('faults.view'));
 
 router.get('/summary', getFaultSummary);
 router.get('/:faultId', getFaultDetail);

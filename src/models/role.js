@@ -2,37 +2,12 @@
 
 const mongoose = require('mongoose');
 
-// The full permission catalog superdash understands today — one entry per
-// resource the app actually has a controller for. '*' (wildcard, checked
-// separately in middlewares/auth.js) grants everything, including
-// permissions added here later, without needing every existing role
-// re-saved.
-const PERMISSIONS = [
-  'dashboard:view',
-  'users:manage',
-  'roles:manage',
-  'stations:manage',
-  'cabinets:manage',
-  'charge_boxes:manage',
-  'trackers:view',
-  'trackers:command',
-  'geofences:manage',
-  'faults:manage',
-  'maintenance:manage',
-  'fleets:manage',
-  'notifications:manage',
-  'batteries:view',
-  'swap_boxes:view',
-  'ocpp_logs:view',
-  'performance:view',
-  'audit:view',
-  'finance:view',
-  // Issuing and revoking third-party partner API keys. Its own permission
-  // rather than folding into users:manage: these credentials reach our data
-  // from outside the organisation entirely, and the set of people who should
-  // hand one out is not the set who can add a colleague.
-  'api_clients:manage',
-];
+// The permission catalog lives in models/permissions.js. Re-exported here
+// because existing code imports PERMISSIONS from this module.
+const {
+  PERMISSIONS, PERMISSION_SET, isLegacy, normalize,
+} = require('./permissions');
+const logger = require('../utils/logger');
 
 const roleSchema = new mongoose.Schema(
   {
@@ -42,7 +17,7 @@ const roleSchema = new mongoose.Schema(
       type: [String],
       default: [],
       validate: {
-        validator: (perms) => perms.every((p) => p === '*' || PERMISSIONS.includes(p)),
+        validator: (perms) => perms.every((p) => p === '*' || PERMISSION_SET.has(p)),
         message: 'permissions must be "*" or one of the known permission strings',
       },
     },
@@ -72,7 +47,7 @@ const seedDefaults = async () => {
       $setOnInsert: {
         name: 'Operator',
         description: 'Day-to-day fleet and station operations — no user or role management.',
-        permissions: [
+        permissions: normalize([
           'dashboard:view',
           'stations:manage',
           'cabinets:manage',
@@ -88,7 +63,7 @@ const seedDefaults = async () => {
           'swap_boxes:view',
           'ocpp_logs:view',
           'performance:view',
-        ],
+        ]),
         is_system: true,
       },
     },
@@ -96,4 +71,28 @@ const seedDefaults = async () => {
   );
 };
 
-module.exports = { Role, PERMISSIONS, seedDefaults };
+// Rewrites roles still holding the old coarse permissions (stations:manage,
+// …) as the per-action keys each one used to cover — see LEGACY in
+// models/permissions.js. Runs at startup after seedDefaults; a no-op once
+// every role is converted. updateOne rather than save so the old keys never
+// have to pass the new validator.
+const convertLegacyRoles = async () => {
+  const roles = await Role.find().lean();
+  let converted = 0;
+  for (const role of roles) {
+    const perms = role.permissions ?? [];
+    if (!perms.some(isLegacy)) continue;
+    // eslint-disable-next-line no-await-in-loop
+    await Role.updateOne({ _id: role._id }, { $set: { permissions: normalize(perms) } });
+    converted += 1;
+    logger.info(
+      { role: role.name, from: perms, to: normalize(perms) },
+      'converted role to per-action permissions',
+    );
+  }
+  return converted;
+};
+
+module.exports = {
+  Role, PERMISSIONS, seedDefaults, convertLegacyRoles,
+};

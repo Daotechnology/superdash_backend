@@ -1,6 +1,7 @@
 'use strict';
 
-const { Role, PERMISSIONS } = require('../../models/role');
+const { Role } = require('../../models/role');
+const { PERMISSIONS, catalog, normalize } = require('../../models/permissions');
 const { User } = require('../../models/user');
 const { NotFoundError, ConflictError } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
@@ -17,11 +18,13 @@ const shapeRole = (role, userCount) => ({
   updated_at: role.updatedAt,
 });
 
-// GET /roles/permissions — the full permission catalog, so a role-editor UI
-// has something to build a picker from instead of hardcoding the list.
-const getPermissionCatalog = async (req, res) => {
-  return success(res, { permissions: PERMISSIONS });
-};
+// GET /roles/permissions — the full permission catalog, grouped by module,
+// so the role editor builds its checkboxes from this instead of hardcoding
+// them. `permissions` is the same set as a flat list of keys.
+const getPermissionCatalog = async (req, res) => success(res, {
+  modules: catalog(),
+  permissions: PERMISSIONS,
+});
 
 // GET /roles
 const listRoles = async (req, res) => {
@@ -48,7 +51,7 @@ const createRole = async (req, res) => {
   const existing = await Role.findOne({ name: req.body.name });
   if (existing) throw new ConflictError('A role with this name already exists');
 
-  const role = await Role.create(req.body);
+  const role = await Role.create({ ...req.body, permissions: normalize(req.body.permissions) });
   recordAudit({
     actor: req.user,
     action: 'role.created',
@@ -72,6 +75,7 @@ const updateRole = async (req, res) => {
   }
 
   Object.assign(role, req.body);
+  if (req.body.permissions) role.permissions = normalize(req.body.permissions);
   await role.save();
 
   const userCount = await User.countDocuments({ role_id: role._id });

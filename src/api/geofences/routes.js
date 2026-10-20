@@ -11,7 +11,7 @@ const {
   createGeofenceSchema, updateGeofenceSchema, assignAssetsSchema,
 } = require('./schema');
 const { validate } = require('../../middlewares/validate');
-const { authenticate, adminApiKey, requirePermission } = require('../../middlewares/auth');
+const { authenticate, adminApiKey, requirePermission: can } = require('../../middlewares/auth');
 
 const router = Router();
 
@@ -21,22 +21,22 @@ const router = Router();
 // a real (expiring) user token.
 router.post('/check-breaches', adminApiKey, checkBreaches);
 
-router.use(authenticate, requirePermission('geofences:manage'));
+router.use(authenticate);
 
 // Static routes — must come before "/:id"
-router.get('/summary', getGeofenceSummary);
-router.get('/breaches', listBreaches);
-router.get('/assets/:assetId', getAssetGeofences);
+router.get('/summary', can('geofences.view'), getGeofenceSummary);
+router.get('/breaches', can('geofences.view'), listBreaches);
+router.get('/assets/:assetId', can('geofences.view'), getAssetGeofences);
 
-router.get('/', listGeofences);
-router.post('/', validate(createGeofenceSchema), createGeofence);
+router.get('/', can('geofences.view'), listGeofences);
+router.post('/', can('geofences.create'), validate(createGeofenceSchema), createGeofence);
 
-router.get('/:id', getGeofence);
-router.get('/:id/assets', listZoneAssets);
-router.patch('/:id', validate(updateGeofenceSchema), updateGeofence);
-router.delete('/:id', deleteGeofence);
+router.get('/:id', can('geofences.view'), getGeofence);
+router.get('/:id/assets', can('geofences.view'), listZoneAssets);
+router.patch('/:id', can('geofences.edit'), validate(updateGeofenceSchema), updateGeofence);
+router.delete('/:id', can('geofences.delete'), deleteGeofence);
 
-router.post('/:id/assets', validate(assignAssetsSchema), assignAssets);
-router.delete('/:id/assets/:assetId', unassignAsset);
+router.post('/:id/assets', can('geofences.assign_assets'), validate(assignAssetsSchema), assignAssets);
+router.delete('/:id/assets/:assetId', can('geofences.assign_assets'), unassignAsset);
 
 module.exports = router;

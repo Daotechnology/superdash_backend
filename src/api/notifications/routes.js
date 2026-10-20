@@ -6,9 +6,9 @@ const { authenticate, requirePermission } = require('../../middlewares/auth');
 
 const router = Router();
 
-router.use(authenticate, requirePermission('notifications:manage'));
+router.use(authenticate);
 
-router.get('/', listNotifications);
-router.patch('/:id/read', markNotificationRead);
+router.get('/', requirePermission('notifications.view'), listNotifications);
+router.patch('/:id/read', requirePermission('notifications.mark_read'), markNotificationRead);
 
 module.exports = router;
