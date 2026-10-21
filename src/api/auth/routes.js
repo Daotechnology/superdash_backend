@@ -3,9 +3,11 @@
 const { Router } = require('express');
 const {
   signup, login, refresh, me, logout, logoutAll, listSessions, revokeSession,
+  forgotPassword, resetPassword, updateProfile, changePassword,
 } = require('./controller');
 const {
   signupSchema, loginSchema, refreshSchema, logoutSchema,
+  forgotPasswordSchema, resetPasswordSchema, updateProfileSchema, changePasswordSchema,
 } = require('./schema');
 const { validate } = require('../../middlewares/validate');
 const { authenticate } = require('../../middlewares/auth');
@@ -35,5 +37,12 @@ router.get('/sessions', authenticate, listSessions);
 router.delete('/sessions/:family', authenticate, revokeSession);
 
 router.get('/me', authenticate, me);
+router.patch('/me', authenticate, validate(updateProfileSchema), updateProfile);
+
+// Password. forgot/reset are unauthenticated by nature and share login's
+// strict limiter — the reset code is short, so guessing has to stay slow.
+router.post('/forgot-password', strictLimiter, validate(forgotPasswordSchema), forgotPassword);
+router.post('/reset-password', strictLimiter, validate(resetPasswordSchema), resetPassword);
+router.post('/change-password', authenticate, strictLimiter, validate(changePasswordSchema), changePassword);
 
 module.exports = router;

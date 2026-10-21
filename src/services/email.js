@@ -124,4 +124,32 @@ const sendUserCreatedEmail = ({ email, name, roleName }) => {
   });
 };
 
-module.exports = { sendMail, sendUserCreatedEmail, sendPromoEmail };
+/**
+ * The one-time code for POST /auth/reset-password. Awaited by its caller only
+ * to log a failure — the forgot-password response is the same either way, so
+ * it never reveals whether the address exists.
+ */
+const sendPasswordResetCodeEmail = ({ email, name, code, minutes }) => {
+  const title = 'Your SuperDash password reset code';
+
+  const html = tpl.shell(title, [
+    tpl.paragraph(`Hi ${tpl.esc(name || 'there')},`),
+    tpl.paragraph('Use this code to reset your SuperDash password:'),
+    tpl.paragraph(`<span style="font-size:28px;font-weight:700;letter-spacing:6px;">${tpl.esc(code)}</span>`),
+    tpl.paragraph(`It expires in ${minutes} minutes and can only be used once.`),
+    tpl.paragraph(`<span style="color:${tpl.MUTED};">If you didn't ask to reset your password, you can ignore this email — your password hasn't changed.</span>`),
+  ].join(''));
+
+  const text = `Hi ${name || 'there'},\n\n`
+    + `Your SuperDash password reset code is: ${code}\n\n`
+    + `It expires in ${minutes} minutes and can only be used once.\n\n`
+    + "If you didn't ask to reset your password, you can ignore this email — your password hasn't changed.\n";
+
+  return sendMail({
+    to: email, toName: name, subject: title, html, text,
+  });
+};
+
+module.exports = {
+  sendMail, sendUserCreatedEmail, sendPromoEmail, sendPasswordResetCodeEmail,
+};

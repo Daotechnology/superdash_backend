@@ -10,6 +10,9 @@ const { success, created } = require('../../utils/response');
 const { recordAudit } = require('../../services/audit');
 const { PERMISSIONS, normalize } = require('../../models/permissions');
 const logger = require('../../utils/logger');
+const { User } = require('../../models/user');
+const passwordResets = require('../../models/passwordReset');
+const { sendPasswordResetCodeEmail } = require('../../services/email');
 
 const SALT_ROUNDS = 12;
 
@@ -322,6 +325,104 @@ const revokeSession = async (req, res) => {
   return success(res, { sessions_ended: result.modifiedCount ?? 0 }, 'Session signed out');
 };
 
+// ── Password and profile ─────────────────────────────────────────────────────
+
+/**
+ * POST /auth/forgot-password { email }
+ *
+ * Emails a six-digit code (models/passwordReset.js). Always answers the same
+ * way, so the endpoint can't be used to find out which addresses have
+ * accounts. Only active accounts get a code: a pending one hasn't set a
+ * password yet, and a suspended one must not be able to sign itself back in.
+ */
+const forgotPassword = async (req, res) => {
+  const user = await userModel.findByEmail(req.body.email);
+  if (user && user.status === 'active') {
+    const code = await passwordResets.issueCode(user._id);
+    if (code) {
+      sendPasswordResetCodeEmail({
+        email: user.email,
+        name: user.name,
+        code,
+        minutes: passwordResets.CODE_TTL_MS / 60000,
+      }).catch((err) => logger.error({ err, user_id: String(user._id) }, 'failed to send password reset code'));
+    }
+  }
+  return success(res, null, 'If that email has an account, a reset code has been sent to it');
+};
+
+/**
+ * POST /auth/reset-password { email, code, new_password }
+ *
+ * Sets the new password and ends every session the account has — whoever
+ * forgot the password may not be the only one holding a token. The user then
+ * signs in with the new password.
+ */
+const resetPassword = async (req, res) => {
+  const { email, code, new_password: newPassword } = req.body;
+  const user = await userModel.findByEmail(email);
+  const ok = user && user.status === 'active' && await passwordResets.consumeCode(user._id, code);
+  if (!ok) throw new BadRequestError('Invalid or expired reset code');
+
+  await User.updateOne({ _id: user._id }, { passwordHash: await bcrypt.hash(newPassword, SALT_ROUNDS) });
+  await refreshTokens.revokeAllForUser(user._id, 'password_reset');
+
+  recordAudit({
+    actor: { id: user._id, name: user.name, email: user.email },
+    action: 'user.password_reset',
+    targetType: 'user',
+    targetId: user._id,
+    targetLabel: user.email,
+  });
+  return success(res, null, 'Password reset. Sign in with your new password.');
+};
+
+/**
+ * PATCH /auth/me { name } — the caller's own profile.
+ */
+const updateProfile = async (req, res) => {
+  const user = await User.findByIdAndUpdate(req.user.id, { name: req.body.name }, { new: true })
+    .select('-passwordHash').populate('role_id');
+  if (!user) throw new NotFoundError('User not found');
+
+  recordAudit({
+    actor: req.user,
+    action: 'user.profile_updated',
+    targetType: 'user',
+    targetId: user._id,
+    targetLabel: user.email,
+  });
+  return success(res, sanitize(user), 'Profile updated');
+};
+
+/**
+ * POST /auth/change-password { current_password, new_password }
+ *
+ * Ends every other session the account has, then returns a fresh token pair
+ * so the caller stays signed in on the device they changed it from.
+ */
+const changePassword = async (req, res) => {
+  const user = await User.findById(req.user.id).populate('role_id');
+  if (!user || user.status !== 'active') throw new UnauthorizedError('Account is not active');
+
+  const valid = await bcrypt.compare(req.body.current_password, user.passwordHash ?? '');
+  if (!valid) throw new BadRequestError('Current password is incorrect');
+
+  user.passwordHash = await bcrypt.hash(req.body.new_password, SALT_ROUNDS);
+  await user.save();
+  await refreshTokens.revokeAllForUser(user._id, 'password_changed');
+
+  recordAudit({
+    actor: req.user,
+    action: 'user.password_changed',
+    targetType: 'user',
+    targetId: user._id,
+    targetLabel: user.email,
+  });
+  return success(res, await authPayload(user, req), 'Password changed');
+};
+
 module.exports = {
+  forgotPassword, resetPassword, updateProfile, changePassword,
   signup, login, refresh, me, logout, logoutAll, listSessions, revokeSession,
 };
