@@ -108,9 +108,23 @@ const createUser = async (req, res) => {
     targetLabel: user.email,
     metadata: { role: role.name },
   });
-  sendUserCreatedEmail({ email: user.email, name: user.name, roleName: role.name });
 
-  return created(res, shapeUser({ ...user.toObject(), role_id: role }), 'User created');
+  // Awaited so the admin learns now whether the welcome email went, rather
+  // than finding out when the new user says it never arrived. sendMail never
+  // throws and times out at 15s, so this cannot fail or hang the creation.
+  const emailSent = await sendUserCreatedEmail({
+    email: user.email, name: user.name, roleName: role.name, password,
+  });
+  logger[emailSent ? 'info' : 'warn'](
+    { user_id: String(user._id), email_sent: emailSent },
+    emailSent ? 'welcome email sent' : 'welcome email NOT sent',
+  );
+
+  return created(
+    res,
+    { ...shapeUser({ ...user.toObject(), role_id: role }), welcome_email_sent: emailSent },
+    emailSent ? 'User created' : 'User created, but the welcome email could not be sent',
+  );
 };
 
 // PATCH /users/:id — name, role, regions, and/or status (active <-> suspended).

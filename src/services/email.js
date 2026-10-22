@@ -88,35 +88,44 @@ const sendPromoEmail = ({
 });
 
 /**
- * Sent when an admin adds a new user (see api/users/controller.js).
+ * Welcome email for an account created through POST /users, carrying the
+ * sign-in email and the password the admin set, with an instruction to change
+ * it straight away.
  *
- * Deliberately does not include the password the admin set — plaintext
- * credentials in an email are a real exposure if that inbox is ever
- * compromised or forwarded. The admin shares the password out of band.
+ * Sending the password is a deliberate product decision: new admins were not
+ * getting their passwords out of band, and an account nobody can sign in to is
+ * worse than a temporary password in an inbox. The mitigation is in the copy —
+ * change it on first sign-in (POST /auth/change-password), or use Forgot
+ * password (POST /auth/forgot-password) if this email is lost.
  *
- * Not awaited by its caller: a user gets created whether or not the email goes
- * out, and a ZeptoMail outage must never fail the request that created them.
+ * Returns sendMail's boolean so the caller can tell the admin whether it went.
  */
-const sendUserCreatedEmail = ({ email, name, roleName }) => {
+const sendUserCreatedEmail = ({
+  email, name, roleName, password,
+}) => {
   const title = 'Your SuperDash account is ready';
 
   const html = tpl.shell(title, [
     tpl.paragraph(`Hi ${tpl.esc(name)},`),
-    tpl.paragraph('An administrator has created a SuperDash account for you.'),
+    tpl.paragraph('An administrator has created a SuperDash account for you. Here are your sign-in details:'),
     tpl.detailTable([
       tpl.detailRow('Email', email),
+      tpl.detailRow('Temporary password', password),
       tpl.detailRow('Role', roleName),
     ]),
-    tpl.paragraph('Your administrator will share your password with you separately. Once you have it, you can sign in to the SuperDash dashboard.'),
+    tpl.paragraph('<strong>Please change this password as soon as you sign in</strong> — go to your profile and choose <strong>Change password</strong>. Anyone who sees this email could use it until you do.'),
+    tpl.paragraph('If you lose this email or forget your password, use <strong>Forgot password</strong> on the sign-in screen to get a reset code.'),
     tpl.paragraph(`<span style="color:${tpl.MUTED};">If you weren't expecting this, please contact your administrator.</span>`),
   ].join(''));
 
   const text = `Hi ${name},\n\n`
-    + 'An administrator has created a SuperDash account for you.\n\n'
+    + 'An administrator has created a SuperDash account for you. Here are your sign-in details:\n\n'
     + `Email: ${email}\n`
+    + `Temporary password: ${password}\n`
     + `Role: ${roleName}\n\n`
-    + 'Your administrator will share your password with you separately. '
-    + 'Once you have it, you can sign in to the SuperDash dashboard.\n\n'
+    + 'Please change this password as soon as you sign in: go to your profile and choose Change password. '
+    + 'Anyone who sees this email could use it until you do.\n\n'
+    + 'If you lose this email or forget your password, use Forgot password on the sign-in screen to get a reset code.\n\n'
     + "If you weren't expecting this, please contact your administrator.\n";
 
   return sendMail({
