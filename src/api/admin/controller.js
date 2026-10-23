@@ -1,9 +1,8 @@
 'use strict';
 
 const userModel = require('../../models/user');
-const { ConflictError, NotFoundError } = require('../../utils/errors');
 const { success, created } = require('../../utils/response');
-const { Role } = require('../../models/role');
+const { createAccount, ADMIN_KEY_ACTOR } = require('../../services/accountProvisioning');
 
 const sanitize = (user) => ({
   id: user._id,
@@ -14,20 +13,25 @@ const sanitize = (user) => ({
   createdAt: user.createdAt,
 });
 
+// POST /admin/users — admin-key account creation. Same as POST /users: an
+// active account and a welcome email with its sign-in details. password is
+// optional; without one a temporary password is generated and only ever
+// exists in that email. (This route used to create a password-less pending
+// account and send nothing, so its invitees never heard from SuperDash.)
 const registerUser = async (req, res) => {
-  const { email, name, role_id: roleId } = req.body;
+  const {
+    email, name, role_id: roleId, password, regions,
+  } = req.body;
 
-  const existing = await userModel.findByEmail(email);
-  if (existing) {
-    throw new ConflictError('Email is already registered');
-  }
-  const role = await Role.findById(roleId);
-  if (!role) {
-    throw new NotFoundError('Role not found');
-  }
+  const { user, role, emailSent } = await createAccount({
+    name, email, roleId, regions, password, actor: ADMIN_KEY_ACTOR,
+  });
 
-  const user = await userModel.createPending({ email, name, roleId });
-  return created(res, sanitize({ ...user.toObject(), role_id: role }), 'User pre-registered. They can now complete signup.');
+  return created(
+    res,
+    { ...sanitize({ ...user.toObject(), role_id: role }), welcome_email_sent: emailSent },
+    emailSent ? 'User created and welcome email sent' : 'User created, but the welcome email could not be sent',
+  );
 };
 
 const listUsers = async (req, res) => {

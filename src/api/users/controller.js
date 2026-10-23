@@ -1,22 +1,18 @@
 'use strict';
 
-const crypto = require('crypto');
-const bcrypt = require('bcryptjs');
 const userModel = require('../../models/user');
 const { User, ACTIVE_WINDOW_MS } = require('../../models/user');
 const { Role } = require('../../models/role');
 const { Station } = require('../../models/station');
 const { AuditLog } = require('../../models/auditLog');
 const {
-  AppError, NotFoundError, ConflictError, BadRequestError,
+  AppError, NotFoundError, BadRequestError,
 } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
 const { recordAudit } = require('../../services/audit');
-const { sendUserCreatedEmail } = require('../../services/email');
+const { createAccount, resendWelcome: sendWelcomeAgain } = require('../../services/accountProvisioning');
 const { revokeAllForUser } = require('../../models/refreshToken');
 const logger = require('../../utils/logger');
-
-const SALT_ROUNDS = 12;
 
 // A user is "online" if they've made an authenticated request within
 // ACTIVE_WINDOW_MS (see models/user.js) — a request-recency proxy, not a
@@ -92,36 +88,9 @@ const createUser = async (req, res) => {
     name, email, password, role_id: roleId, regions,
   } = req.body;
 
-  const existing = await userModel.findByEmail(email);
-  if (existing) throw new ConflictError('Email is already registered');
-
-  const role = await Role.findById(roleId);
-  if (!role) throw new NotFoundError('Role not found');
-
-  const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
-  const user = await userModel.createActive({
-    email, name, roleId, regions, passwordHash,
+  const { user, role, emailSent } = await createAccount({
+    name, email, roleId, regions, password, actor: req.user,
   });
-
-  recordAudit({
-    actor: req.user,
-    action: 'user.created',
-    targetType: 'user',
-    targetId: user._id,
-    targetLabel: user.email,
-    metadata: { role: role.name },
-  });
-
-  // Awaited so the admin learns now whether the welcome email went, rather
-  // than finding out when the new user says it never arrived. sendMail never
-  // throws and times out at 15s, so this cannot fail or hang the creation.
-  const emailSent = await sendUserCreatedEmail({
-    email: user.email, name: user.name, roleName: role.name, password,
-  });
-  logger[emailSent ? 'info' : 'warn'](
-    { user_id: String(user._id), email_sent: emailSent },
-    emailSent ? 'welcome email sent' : 'welcome email NOT sent',
-  );
 
   return created(
     res,
@@ -257,53 +226,22 @@ const setUserStations = async (req, res) => {
   return success(res, shapeUserStations(user, stations), 'Stations updated');
 };
 
-// A temporary password for a resent welcome email: 14 characters from an
-// alphabet without look-alikes (no 0/O, 1/l/I), so it can be typed from the
-// email without guessing.
-const TEMP_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-const tempPassword = () => Array.from(
-  { length: 14 },
-  () => TEMP_ALPHABET[crypto.randomInt(TEMP_ALPHABET.length)],
-).join('');
-
 // POST /users/:id/resend-welcome
 //
 // Passwords are stored hashed, so the original can't be sent again. This
 // generates a new temporary password, emails it, and only then switches the
 // account to it — if the email doesn't go out, nothing changes and the old
-// password still works. On success every session the account had is ended,
-// since the password they were signed in with no longer exists.
+// password still works. On success every session the account had is ended.
+// A pending account (from the old password-less /admin/users invite) is
+// activated by it. See services/accountProvisioning.js.
 const resendWelcome = async (req, res) => {
   const user = await User.findById(req.params.id).populate('role_id');
   if (!user) throw new NotFoundError('User not found');
-  if (user.status !== 'active') {
-    throw new BadRequestError(`Can't resend to a ${user.status} account`);
-  }
+  if (user.status === 'suspended') throw new BadRequestError("Can't resend to a suspended account");
 
-  const password = tempPassword();
-  const emailSent = await sendUserCreatedEmail({
-    email: user.email, name: user.name, roleName: user.role_id?.name ?? 'No role', password,
-  });
-  logger[emailSent ? 'info' : 'warn'](
-    { user_id: String(user._id), email_sent: emailSent },
-    emailSent ? 'welcome email resent' : 'welcome email resend NOT sent',
-  );
-  if (!emailSent) {
+  if (!(await sendWelcomeAgain(user, req.user))) {
     throw new AppError('The welcome email could not be sent, so the password was left unchanged', 502);
   }
-
-  user.passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
-  await user.save();
-  await revokeAllForUser(user._id, 'welcome_resent');
-
-  recordAudit({
-    actor: req.user,
-    action: 'user.welcome_resent',
-    targetType: 'user',
-    targetId: user._id,
-    targetLabel: user.email,
-  });
-
   return success(res, { ...shapeUser(user), welcome_email_sent: true }, 'Welcome email sent with a new temporary password');
 };
 
