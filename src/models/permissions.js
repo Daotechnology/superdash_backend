@@ -174,6 +174,7 @@ const CATALOG = [
       ['users.edit', 'Edit and suspend user'],
       ['users.delete', 'Delete user'],
       ['users.assign_stations', 'Assign stations to user'],
+      ['users.resend_welcome', 'Resend welcome email with a new password'],
     ],
   },
   {
@@ -219,7 +220,10 @@ const moduleKeys = (module) => CATALOG.find((m) => m.module === module).permissi
 // which keep using dashboard.view).
 const LEGACY = {
   'dashboard:view': ['dashboard.view', 'sessions.view'],
-  'users:manage': [...moduleKeys('users'), 'stations.assign_admins'],
+  'users:manage': [
+    ...moduleKeys('users').filter((k) => k !== 'users.resend_welcome'),
+    'stations.assign_admins',
+  ],
   'roles:manage': moduleKeys('roles'),
   'stations:manage': [
     'stations.view', 'stations.create', 'stations.edit', 'stations.delete', 'sessions.view',

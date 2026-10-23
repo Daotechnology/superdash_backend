@@ -2,7 +2,7 @@
 
 const { Router } = require('express');
 const {
-  getUsersSummary, listUsers, getUser, createUser, updateUser, deleteUser,
+  getUsersSummary, listUsers, getUser, createUser, updateUser, deleteUser, resendWelcome,
   getUserStations, setUserStations,
 } = require('./controller');
 const { createUserSchema, updateUserSchema, setUserStationsSchema } = require('./schema');
@@ -22,6 +22,7 @@ router.post('/', can('users.create'), validate(createUserSchema), createUser);
 router.get('/:id', can('users.view'), getUser);
 router.patch('/:id', can('users.edit'), validate(updateUserSchema), updateUser);
 router.delete('/:id', can('users.delete'), deleteUser);
+router.post('/:id/resend-welcome', can('users.resend_welcome'), resendWelcome);
 
 // Station assignment, from the user's side — the same data as
 // /stations/:id/admins (User.station_ids), for the Access Control screen.

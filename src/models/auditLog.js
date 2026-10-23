@@ -16,6 +16,7 @@ const ACTIONS = [
   'user.profile_updated',
   'user.password_changed',
   'user.password_reset',
+  'user.welcome_resent',
   'role.created',
   'role.updated',
   'role.deleted',
