@@ -12,6 +12,7 @@ const { geocode } = require('../../utils/geocoder');
 const config = require('../../config');
 const { ensureMaintenanceTask } = require('../../services/maintenanceLink');
 const { getChargeBoxAvailability } = require('../../services/chargeBoxAvailability');
+const { cachedAggregatorGet } = require('../../utils/aggregatorCache');
 const { liveSessionsForStation } = require('../../services/liveSessions');
 
 // ── Station ID generator ─────────────────────────────────────────────────────
@@ -47,7 +48,10 @@ const generateStationId = async (name, type) => {
 
 // Build ISO since/until params for current + previous period windows.
 const buildPeriodParams = (period = '7d') => {
-  const now = new Date();
+  // Rounded to 30s so repeat loads ask the aggregator the identical question
+  // and hit utils/aggregatorCache — a window ending "now" to the millisecond
+  // would never match twice.
+  const now = new Date(Math.floor(Date.now() / 30000) * 30000);
 
   if (period === '24h') {
     const since = new Date(now - 864e5);
@@ -81,11 +85,11 @@ const deriveStationStatus = (cabStats) => {
 // Fetch cabinet stats for a set of IDs from the aggregator (single call).
 const fetchCabinetStats = async (cabIDs, since, until) => {
   if (!cabIDs.length) return {};
-  const { data } = await axios.get(`${config.aggregator.baseUrl}/api/v1/cabinet-stats`, {
-    params: { cabinet_ids: cabIDs.join(','), since, until },
-    headers: { 'X-Api-Key': config.aggregator.apiKey },
-    timeout: 12000,
-  });
+  const data = await cachedAggregatorGet(
+    'cabinet-stats',
+    { cabinet_ids: cabIDs.join(','), since, until },
+    { timeout: 12000 },
+  );
   return Object.fromEntries((data?.data?.cabinets ?? []).map((s) => [s.cabinet_id, s]));
 };
 
@@ -349,11 +353,11 @@ const listCabinets = async (req, res) => {
     const cabinetIds = cabinets.map((c) => c.cabinet_id);
     const { period = '30d' } = req.query;
     try {
-      const { data: result } = await axios.get(`${config.aggregator.baseUrl}/api/v1/cabinet-stats`, {
-        params: { cabinet_ids: cabinetIds.join(','), period },
-        headers: { 'X-Api-Key': config.aggregator.apiKey },
-        timeout: 8000,
-      });
+      const result = await cachedAggregatorGet(
+        'cabinet-stats',
+        { cabinet_ids: cabinetIds.join(','), period },
+        { timeout: 8000 },
+      );
       for (const stat of result.data?.cabinets ?? []) {
         statsMap[stat.cabinet_id] = stat;
       }
@@ -478,11 +482,11 @@ const listChargeBoxes = async (req, res) => {
     const chargeBoxIds = chargeBoxes.map((c) => c.chargebox_id);
     const { period = '30d' } = req.query;
     try {
-      const { data: result } = await axios.get(`${config.aggregator.baseUrl}/api/v1/chargebox-stats`, {
-        params: { chargebox_ids: chargeBoxIds.join(','), period },
-        headers: { 'X-Api-Key': config.aggregator.apiKey },
-        timeout: 8000,
-      });
+      const result = await cachedAggregatorGet(
+        'chargebox-stats',
+        { chargebox_ids: chargeBoxIds.join(','), period },
+        { timeout: 8000 },
+      );
       for (const stat of result.data?.chargeboxes ?? []) {
         statsMap[stat.chargebox_id] = stat;
       }
@@ -594,11 +598,14 @@ const getStationAnalytics = async (req, res) => {
       });
     }
 
-    const { data: analytics } = await axios.get(`${config.aggregator.baseUrl}/api/v1/chargebox-station-analytics`, {
-      params: { chargebox_ids: chargeBoxIds.join(','), period },
-      headers: { 'X-Api-Key': config.aggregator.apiKey },
-      timeout: 10000,
-    });
+    // 25s, not 10: the aggregator query regularly needs longer, and timing
+    // out cancels it upstream, so a 10s limit failed it every time. Cached,
+    // so only the first viewer in 30s pays for it.
+    const analytics = await cachedAggregatorGet(
+      'chargebox-station-analytics',
+      { chargebox_ids: chargeBoxIds.join(','), period },
+      { timeout: 25000 },
+    );
 
     return success(res, {
       station: stationMeta,
@@ -619,11 +626,11 @@ const getStationAnalytics = async (req, res) => {
     });
   }
 
-  const { data: analytics } = await axios.get(`${config.aggregator.baseUrl}/api/v1/station-analytics`, {
-    params: { cabinet_ids: cabinetIds.join(','), period },
-    headers: { 'X-Api-Key': config.aggregator.apiKey },
-    timeout: 10000,
-  });
+  const analytics = await cachedAggregatorGet(
+    'station-analytics',
+    { cabinet_ids: cabinetIds.join(','), period },
+    { timeout: 25000 },
+  );
 
   return success(res, {
     station: stationMeta,
