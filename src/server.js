@@ -7,6 +7,7 @@ const { connect, disconnect } = require('./db');
 const { seedDefaults: seedDefaultRoles, convertLegacyRoles } = require('./models/role');
 const { startSnapshotJob } = require('./services/assetSnapshot');
 const { attachLiveSocket } = require('./services/liveSocket');
+const { attachTrackerSocket } = require('./services/trackerSocket');
 // TEMPORARY - campaign only, remove with src/api/promo/.
 const { startPromoReminderJob } = require('./api/promo/reminderJob');
 
@@ -34,12 +35,15 @@ const start = async () => {
   // Live charging sessions over WebSocket at /ws/sessions — see
   // services/liveSocket.js. Shares the HTTP server and port.
   const liveSocket = attachLiveSocket(server);
+  // Live tracker positions at /ws/trackers — see services/trackerSocket.js.
+  const trackerSocket = attachTrackerSocket(server);
 
   const shutdown = async (signal) => {
     logger.info({ signal }, 'Shutting down');
     stopSnapshotJob();
     stopPromoReminderJob();
     liveSocket.close();
+    trackerSocket.close();
     server.close(async () => {
       await disconnect();
       logger.info('Server closed');

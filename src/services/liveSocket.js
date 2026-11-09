@@ -1,14 +1,13 @@
 'use strict';
 
 const mongoose = require('mongoose');
-const jwt = require('jsonwebtoken');
 const { WebSocketServer } = require('ws');
-const config = require('../config');
 const logger = require('../utils/logger');
 const { User } = require('../models/user');
 const { Station } = require('../models/station');
 const { liveSessionsForStation, liveSession } = require('./liveSessions');
 const { hasPermission } = require('../middlewares/auth');
+const { registerWsRoute, authenticateSocket, startHeartbeat } = require('./wsRouter');
 
 // WebSocket feed for live charging sessions: wss://<host>/ws/sessions?token=<JWT>
 //
@@ -172,27 +171,15 @@ const handleMessage = async (ws, raw) => {
 };
 
 const attachLiveSocket = (server) => {
-  const wss = new WebSocketServer({ server, path: PATH });
+  const wss = new WebSocketServer({ noServer: true });
+  registerWsRoute(server, PATH, wss);
+  startHeartbeat(wss, PING_MS);
 
   wss.on('connection', (ws, req) => {
-    const token = new URL(req.url, 'http://localhost').searchParams.get('token');
-    try {
-      ws.user = jwt.verify(token ?? '', config.jwt.secret);
-    } catch {
-      ws.close(4001, 'Invalid or expired token');
-      return;
-    }
+    ws.user = authenticateSocket(ws, req);
+    if (!ws.user) return;
     ws.subs = new Set();
-    ws.alive = true;
 
-    // Close when the token expires, as the REST API would start refusing it.
-    // The client reconnects with a refreshed token.
-    if (ws.user.exp) {
-      const ms = ws.user.exp * 1000 - Date.now();
-      ws.expiry = setTimeout(() => ws.close(4001, 'Token expired'), Math.max(0, Math.min(ms, 2 ** 31 - 1)));
-    }
-
-    ws.on('pong', () => { ws.alive = true; });
     ws.on('message', (raw) => {
       handleMessage(ws, raw.toString()).catch((err) => {
         logger.warn({ err }, 'live socket message failed');
@@ -200,23 +187,10 @@ const attachLiveSocket = (server) => {
       });
     });
     ws.on('close', () => {
-      clearTimeout(ws.expiry);
       for (const key of [...ws.subs]) unsubscribe(ws, key);
     });
   });
 
-  const heartbeat = setInterval(() => {
-    for (const ws of wss.clients) {
-      if (!ws.alive) {
-        ws.terminate();
-        continue;
-      }
-      ws.alive = false;
-      ws.ping();
-    }
-  }, PING_MS);
-
-  wss.on('close', () => clearInterval(heartbeat));
   return wss;
 };
 
