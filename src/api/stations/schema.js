@@ -55,11 +55,18 @@ const updateChargeBoxSchema = Joi.object({
   status: Joi.string().valid('active', 'inactive', 'maintenance'),
 });
 
+// PATCH /stations/:id/priority-charging
+const priorityChargingSchema = Joi.object({
+  enabled: Joi.boolean().strict().required()
+    .messages({ 'boolean.base': 'enabled must be true or false' }),
+});
+
 const assignAdminsSchema = Joi.object({
   user_ids: Joi.array().items(Joi.string().trim().length(24).hex()).min(1).unique().required(),
 });
 
 module.exports = {
+  priorityChargingSchema,
   assignAdminsSchema,
   createStationSchema,
   updateStationSchema,

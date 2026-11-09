@@ -7,18 +7,25 @@ const {
   listChargeBoxes, addChargeBox, updateChargeBox, deleteChargeBox,
   listAvailableCabinets, getStationAnalytics, listStationFaults, listStationSessions, getSwapDetail,
   listStationAdmins, assignStationAdmins, unassignStationAdmin,
-  listLiveSessions,
+  listLiveSessions, setPriorityCharging,
 } = require('./controller');
 const {
-  assignAdminsSchema, createStationSchema, updateStationSchema,
+  priorityChargingSchema, assignAdminsSchema, createStationSchema, updateStationSchema,
   createCabinetSchema, updateCabinetSchema,
   createChargeBoxSchema, updateChargeBoxSchema,
 } = require('./schema');
 const { validate } = require('../../middlewares/validate');
 const { authenticate, requirePermission: can } = require('../../middlewares/auth');
 const { loadStationScope, guardStationParam } = require('../../middlewares/stationScope');
+const { listPublicStations, publicStationsQuery } = require('./public');
+const {
+  getAvailability, putAvailability, putException, deleteException, availabilitySchema, exceptionSchema,
+} = require('./availability');
 
 const router = Router();
+
+// Public, no token — see ./public.js. Registered before the auth middleware.
+router.get('/public', validate(publicStationsQuery, 'query'), listPublicStations);
 
 // Every route names its own permission (models/permissions.js). Routes nested
 // under a station still pass the station scope check below.
@@ -38,7 +45,14 @@ router.get('/available-cabinets', can('cabinets.view'), listAvailableCabinets);
 
 router.get('/:id', can('stations.view'), getStation);
 router.patch('/:id', can('stations.edit'), validate(updateStationSchema), updateStation);
+
+// Priority Charge opening hours ("Edit Availability") — see ./availability.js
+router.get('/:id/availability', can('stations.view'), getAvailability);
+router.put('/:id/availability', can('stations.edit'), validate(availabilitySchema), putAvailability);
+router.post('/:id/availability/exceptions', can('stations.edit'), validate(exceptionSchema), putException);
+router.delete('/:id/availability/exceptions/:date', can('stations.edit'), deleteException);
 router.delete('/:id', can('stations.delete'), deleteStation);
+router.patch('/:id/priority-charging', can('stations.manage_priority'), validate(priorityChargingSchema), setPriorityCharging);
 
 // Station admins — who is assigned to this station. Changing the assignment
 // is its own permission: a scoped station manager must not be able to hand

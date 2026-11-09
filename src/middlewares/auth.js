@@ -1,8 +1,10 @@
 'use strict';
 
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
-const { UnauthorizedError, ForbiddenError } = require('../utils/errors');
+const { StatusCodes } = require('http-status-codes');
+const { AppError, UnauthorizedError, ForbiddenError } = require('../utils/errors');
 const userModel = require('../models/user');
 const { normalize } = require('../models/permissions');
 
@@ -86,6 +88,23 @@ const adminApiKey = (req, res, next) => {
   return next();
 };
 
+// The Qoray Priority Charge service, reading plans (api/priority-plans).
+// 503 rather than 403 while unconfigured, so a missing key reads as a
+// deployment gap and not as that service presenting the wrong one.
+const priorityChargeServiceKey = (req, res, next) => {
+  const expected = config.priorityCharge.serviceKey;
+  if (!expected) {
+    throw new AppError('Priority Charge service key is not configured', StatusCodes.SERVICE_UNAVAILABLE);
+  }
+  const given = Buffer.from(String(req.headers['x-service-key'] ?? ''));
+  const want = Buffer.from(expected);
+  if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) {
+    throw new ForbiddenError('Invalid service key');
+  }
+  return next();
+};
+
 module.exports = {
   authenticate, requirePermission, requirePermissionFor, hasPermission, adminApiKey,
+  priorityChargeServiceKey,
 };

@@ -25,6 +25,9 @@ const financeRoutes = require('./finance/routes');
 // src/api/promo/ + src/models/promoSignup.js to remove the feature entirely.
 const promoRoutes = require('./promo/routes');
 const apiClientRoutes = require('./api-clients/routes');
+const priorityPlanRoutes = require('./priority-plans/routes');
+const chargerTypeRoutes = require('./charger-types/routes');
+const priorityBookingRoutes = require('./priority-bookings/routes');
 
 const router = Router();
 
@@ -50,6 +53,12 @@ router.use('/sessions', sessionRoutes);
 router.use('/finance', financeRoutes);
 // Issuing and revoking the keys that open /api/public/v1 to third parties.
 router.use('/api-clients', apiClientRoutes);
+// Plans for the Qoray Priority Charge service, which reads them from here.
+router.use('/priority-plans', priorityPlanRoutes);
+// EV connector standards and which stations offer them.
+router.use('/charger-types', chargerTypeRoutes);
+// Priority bay bookings, read from the Qoray Priority Charge service.
+router.use('/priority-bookings', priorityBookingRoutes);
 router.use('/promo', promoRoutes); // TEMPORARY — campaign, see above
 
 module.exports = router;

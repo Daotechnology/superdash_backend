@@ -28,7 +28,9 @@ const errorHandler = (err, req, res, next) => {
     message = 'Validation failed';
     code = 'VALIDATION_ERROR';
     details = err.details?.map((d) => ({
-      field: d.path?.join('.'),
+      // Joi errors carry path; middlewares/validate.js has already turned
+      // them into { field, message }.
+      field: d.path?.join('.') ?? d.field,
       message: d.message.replace(/['"]/g, ''),
     }));
   }

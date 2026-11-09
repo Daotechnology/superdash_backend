@@ -10,6 +10,11 @@ const listNotifications = async (req, res) => {
   const page = Number(req.query.page) || 1;
   const limit = Number(req.query.limit) || 20;
   const filter = unreadOnly ? { read: false } : {};
+  // Station-scoped users only see station notifications for their stations;
+  // notifications with no station (geofence breaches) are shown to all.
+  if (req.stationScope !== null && req.stationScope !== undefined) {
+    filter.$or = [{ station_id: null }, { station_id: { $in: req.stationScope } }];
+  }
 
   const [total, notifications] = await Promise.all([
     Notification.countDocuments(filter),

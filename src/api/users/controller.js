@@ -4,7 +4,7 @@ const userModel = require('../../models/user');
 const { User, ACTIVE_WINDOW_MS } = require('../../models/user');
 const { Role } = require('../../models/role');
 const { Station } = require('../../models/station');
-const { AuditLog } = require('../../models/auditLog');
+const { AuditLog, ACCESS_CONTROL_ACTIONS } = require('../../models/auditLog');
 const {
   AppError, NotFoundError, BadRequestError,
 } = require('../../utils/errors');
@@ -49,8 +49,12 @@ const getUsersSummary = async (req, res) => {
     User.countDocuments(),
     User.countDocuments({ status: 'active', last_active_at: { $gte: activeSince } }),
     Role.countDocuments(),
-    AuditLog.countDocuments({ createdAt: { $gte: thirtyDaysAgo } }),
-    AuditLog.countDocuments({ createdAt: { $gte: sixtyDaysAgo, $lt: thirtyDaysAgo } }),
+    AuditLog.countDocuments({
+      action: { $in: ACCESS_CONTROL_ACTIONS }, createdAt: { $gte: thirtyDaysAgo },
+    }),
+    AuditLog.countDocuments({
+      action: { $in: ACCESS_CONTROL_ACTIONS }, createdAt: { $gte: sixtyDaysAgo, $lt: thirtyDaysAgo },
+    }),
   ]);
 
   return success(res, {

@@ -53,6 +53,14 @@ const schema = Joi.object({
   QORAY_PAY_BASE_URL: Joi.string().uri().default('https://payment-admin-api.qoraymobility.com/api/v1'),
   QORAY_PAY_API_KEY: Joi.string().allow('').default(''),
 
+  // Shared secret the Qoray Priority Charge service sends as X-Service-Key to
+  // read plans from GET /priority-plans/internal. Optional so SuperDash still
+  // boots without it; that one route answers 503 until it is set.
+  PRIORITY_CHARGE_SERVICE_KEY: Joi.string().min(32).allow('').default(''),
+  // Where SuperDash reaches that service to read its bookings — over the
+  // shared Docker network by default, never through the public site.
+  PRIORITY_CHARGE_BASE_URL: Joi.string().uri().default('http://priority-charge:3100/api/v1'),
+
   // Transactional email, sent through ZeptoMail (Zoho).
   //
   // Optional — email sending is a best-effort side effect (see
@@ -144,6 +152,11 @@ module.exports = {
   qorayPay: {
     baseUrl: env.QORAY_PAY_BASE_URL,
     apiKey: env.QORAY_PAY_API_KEY,
+  },
+
+  priorityCharge: {
+    serviceKey: env.PRIORITY_CHARGE_SERVICE_KEY,
+    baseUrl: env.PRIORITY_CHARGE_BASE_URL,
   },
 
   mail: {

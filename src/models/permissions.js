@@ -30,6 +30,7 @@ const CATALOG = [
       ['stations.edit', 'Edit station'],
       ['stations.delete', 'Delete station'],
       ['stations.assign_admins', 'Assign station admins'],
+      ['stations.manage_priority', 'Enable or disable priority charging'],
     ],
   },
   {
@@ -163,6 +164,37 @@ const CATALOG = [
       ['finance.view_sessions', 'View session payments'],
       ['finance.view_loans', 'View loans and repayments'],
       ['finance.view_contributions', 'View contributions'],
+    ],
+  },
+  {
+    module: 'priority_bookings',
+    label: 'Priority Charge Bookings',
+    permissions: [
+      ['priority_bookings.view', 'View Priority Charge bay bookings'],
+      ['priority_bookings.check_in', 'Check customers in at the bay'],
+      ['priority_bookings.complete', 'Mark bookings completed with the energy dispensed'],
+      ['priority_bookings.no_show', 'Mark bookings as no-show'],
+    ],
+  },
+  {
+    module: 'charger_types',
+    label: 'Charger Types',
+    permissions: [
+      ['charger_types.view', 'View charger types and station assignments'],
+      ['charger_types.create', 'Create charger type'],
+      ['charger_types.edit', 'Edit charger type'],
+      ['charger_types.delete', 'Delete charger type'],
+      ['charger_types.assign', 'Assign charger types to stations'],
+    ],
+  },
+  {
+    module: 'priority_plans',
+    label: 'Priority Charge Plans',
+    permissions: [
+      ['priority_plans.view', 'View Priority Charge plans'],
+      ['priority_plans.create', 'Create Priority Charge plan'],
+      ['priority_plans.edit', 'Edit Priority Charge plan'],
+      ['priority_plans.delete', 'Delete Priority Charge plan'],
     ],
   },
   {

@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const { Station, Cabinet, ChargeBox } = require('../../models/station');
 const { User } = require('../../models/user');
 const { stationScopeFilter } = require('../../middlewares/stationScope');
+const { stationIdsWithTypes } = require('../../models/chargerType');
 const { recordAudit } = require('../../services/audit');
 const { NotFoundError, BadRequestError, ConflictError } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
@@ -99,9 +100,19 @@ const fetchCabinetStats = async (cabIDs, since, until) => {
 const STATUS_MAP = { active: 'active', degraded: 'maintenance', offline: 'inactive' };
 
 const listStations = async (req, res) => {
-  const { type, status: statusFilter, period = '7d' } = req.query;
+  const {
+    type, status: statusFilter, period = '7d', charger_type: chargerType,
+    priority_charging: priorityCharging,
+  } = req.query;
   const filter = stationScopeFilter(req);
   if (type) filter.type = type;
+  // ?priority_charging=true|false. A station saved before the flag existed
+  // has no field and counts as off, hence $ne for false.
+  if (priorityCharging === 'true') filter.priority_charging = true;
+  if (priorityCharging === 'false') filter.priority_charging = { $ne: true };
+  // ?charger_type=CCS2,Type 2 (ids or names) — stations offering any of them.
+  // $and so it narrows the caller's station scope rather than replacing it.
+  if (chargerType) filter.$and = [{ _id: { $in: await stationIdsWithTypes(chargerType) } }];
   if (statusFilter && statusFilter !== 'all' && STATUS_MAP[statusFilter]) {
     filter.status = STATUS_MAP[statusFilter];
   }
@@ -153,6 +164,8 @@ const listStations = async (req, res) => {
 
     return {
       ...s,
+      // Stations saved before the flag existed have no field: off.
+      priority_charging: s.priority_charging === true,
       cabinet_count: cabs.length,
       chargebox_count: cbMap[sid] ?? 0,
       live_status: liveStatus,
@@ -258,7 +271,9 @@ const getStation = async (req, res) => {
     ChargeBox.find({ station_id: station._id }).sort({ createdAt: -1 }).lean(),
   ]);
 
-  return success(res, { ...station, cabinets, charge_boxes: chargeBoxes });
+  return success(res, {
+    ...station, priority_charging: station.priority_charging === true, cabinets, charge_boxes: chargeBoxes,
+  });
 };
 
 // Fills in a location's coordinates from its address.
@@ -797,6 +812,39 @@ const listLiveSessions = async (req, res) => {
   return success(res, await liveSessionsForStation(station));
 };
 
+// ── Priority charging ────────────────────────────────────────────────────────
+
+// PATCH /stations/:id/priority-charging  { enabled: true | false }
+// Switches the station in or out of Priority Charge. Only stations with it on
+// are listed to Priority Charge customers, so turning it off stops new
+// bookings there; bookings already made are the Priority Charge service's to
+// honour or cancel.
+const setPriorityCharging = async (req, res) => {
+  const station = await Station.findById(req.params.id);
+  if (!station) throw new NotFoundError('Station not found');
+  const { enabled } = req.body;
+  if (enabled && station.type !== 'charge') {
+    throw new BadRequestError('Priority charging is only for charge stations');
+  }
+
+  const before = station.priority_charging === true;
+  station.priority_charging = enabled;
+  await station.save();
+
+  if (before !== enabled) {
+    recordAudit({
+      actor: req.user,
+      action: 'station.priority_charging_updated',
+      targetType: 'station',
+      targetId: station._id,
+      targetLabel: station.name,
+      metadata: { from: before, to: enabled },
+    });
+  }
+
+  return success(res, station, `Priority charging ${enabled ? 'enabled' : 'disabled'}`);
+};
+
 // ── Aggregator proxy ─────────────────────────────────────────────────────────
 
 // Maps superdash provider names to the OEM identifiers used by the aggregator.
@@ -832,4 +880,5 @@ module.exports = {
   getStationAnalytics, listStationFaults, listStationSessions, getSwapDetail,
   listStationAdmins, assignStationAdmins, unassignStationAdmin,
   listLiveSessions,
+  setPriorityCharging,
 };

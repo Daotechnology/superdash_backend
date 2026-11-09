@@ -32,6 +32,13 @@ const stationSchema = new mongoose.Schema(
     // still published, because a driver needs to know it is there and closed.
     // Unpublished means "this is not a real public site at all".
     published: { type: Boolean, default: true, index: true },
+
+    // Whether customers can book this station through Priority Charge. Off
+    // by default and switched on per station (PATCH /stations/:id/
+    // priority-charging): not every site can run timed bookings, and the
+    // Priority Charge service only lists stations with it on
+    // (GET /stations/public?priority_charging=true). Charge stations only.
+    priority_charging: { type: Boolean, default: false, index: true },
   },
   { timestamps: true },
 );
