@@ -78,7 +78,7 @@ const updateRole = async (req, res) => {
   const role = await Role.findById(req.params.id);
   if (!role) throw new NotFoundError('Role not found');
   if (role.is_system && req.body.name && req.body.name !== role.name) {
-    throw new ConflictError('Admin and Operator are system roles and can\'t be renamed');
+    throw new ConflictError('System Admin and Operator are system roles and can\'t be renamed');
   }
   if (req.body.name && req.body.name !== role.name) {
     const clash = await Role.findOne({ name: req.body.name, _id: { $ne: role._id } });
@@ -106,7 +106,7 @@ const deleteRole = async (req, res) => {
   const role = await Role.findById(req.params.id);
   if (!role) throw new NotFoundError('Role not found');
   if (role.is_system) {
-    throw new ConflictError('Admin and Operator are system roles and can\'t be deleted');
+    throw new ConflictError('System Admin and Operator are system roles and can\'t be deleted');
   }
   const userCount = await User.countDocuments({ role_id: role._id });
   if (userCount > 0) {

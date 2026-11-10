@@ -9,6 +9,9 @@ const {
 } = require('./permissions');
 const logger = require('../utils/logger');
 
+// The seeded full-access role. Was "Admin" — see seedDefaults.
+const SYSTEM_ADMIN = 'System Admin';
+
 const roleSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, unique: true },
@@ -21,7 +24,7 @@ const roleSchema = new mongoose.Schema(
         message: 'permissions must be "*" or one of the known permission strings',
       },
     },
-    // Seeded roles (Admin, Operator) can't be deleted and can't be renamed —
+    // Seeded roles (System Admin, Operator) can't be deleted and can't be renamed —
     // they're the two roles the "Add User" flow was built around. Their
     // permission list can still be edited.
     is_system: { type: Boolean, default: false },
@@ -36,9 +39,23 @@ const Role = mongoose.model('Role', roleSchema);
 // boot is a no-op once seeded, and never clobbers permissions an admin has
 // since edited on these two roles.
 const seedDefaults = async () => {
+  // The full-access system role was called "Admin" until 2026-11-10. Renamed
+  // in place (same _id, so everyone assigned keeps it) before the upsert below,
+  // which matches by name: without this it would find no "System Admin" and
+  // create a second full-access role. A no-op once renamed.
+  const legacyAdmin = await Role.findOne({ name: 'Admin', is_system: true }).lean();
+  if (legacyAdmin) {
+    if (await Role.exists({ name: SYSTEM_ADMIN })) {
+      logger.warn('a role named "System Admin" already exists; left the "Admin" system role as it is');
+    } else {
+      await Role.updateOne({ _id: legacyAdmin._id }, { $set: { name: SYSTEM_ADMIN } });
+      logger.info('renamed system role "Admin" to "System Admin"');
+    }
+  }
+
   await Role.updateOne(
-    { name: 'Admin' },
-    { $setOnInsert: { name: 'Admin', description: 'Full access to every resource.', permissions: ['*'], is_system: true } },
+    { name: SYSTEM_ADMIN },
+    { $setOnInsert: { name: SYSTEM_ADMIN, description: 'Full access to every resource.', permissions: ['*'], is_system: true } },
     { upsert: true },
   );
   await Role.updateOne(
