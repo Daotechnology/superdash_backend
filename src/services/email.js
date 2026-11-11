@@ -113,6 +113,8 @@ const sendUserCreatedEmail = ({
       tpl.detailRow('Temporary password', password),
       tpl.detailRow('Role', roleName),
     ]),
+    tpl.button('Sign in to SuperDash', config.mail.dashboardUrl),
+    tpl.paragraph(`<span style="color:${tpl.MUTED};font-size:13px;">Or open <a href="${tpl.esc(config.mail.dashboardUrl)}" style="color:${tpl.BRAND_GREEN};">${tpl.esc(config.mail.dashboardUrl)}</a> in your browser.</span>`),
     tpl.paragraph('<strong>Please change this password as soon as you sign in</strong> — go to your profile and choose <strong>Change password</strong>. Anyone who sees this email could use it until you do.'),
     tpl.paragraph('If you lose this email or forget your password, use <strong>Forgot password</strong> on the sign-in screen to get a reset code.'),
     tpl.paragraph(`<span style="color:${tpl.MUTED};">If you weren't expecting this, please contact your administrator.</span>`),
@@ -123,6 +125,7 @@ const sendUserCreatedEmail = ({
     + `Email: ${email}\n`
     + `Temporary password: ${password}\n`
     + `Role: ${roleName}\n\n`
+    + `Sign in to SuperDash: ${config.mail.dashboardUrl}\n\n`
     + 'Please change this password as soon as you sign in: go to your profile and choose Change password. '
     + 'Anyone who sees this email could use it until you do.\n\n'
     + 'If you lose this email or forget your password, use Forgot password on the sign-in screen to get a reset code.\n\n'

@@ -74,6 +74,8 @@ const schema = Joi.object({
   // us arrived from a company they had never heard of.
   MAIL_FROM: Joi.string().email().allow('').default(''),
   MAIL_FROM_NAME: Joi.string().allow('').default('Qoray Mobility'),
+  // Where account emails send people to sign in (the invitation button).
+  DASHBOARD_URL: Joi.string().uri({ scheme: ['https', 'http'] }).default('https://superdash.qoray.co'),
 
   // TEMPORARY — Independence Day campaign (October 2026). Google Apps Script
   // Web App /exec URL that appends each signup to the live sheet the station
@@ -163,6 +165,8 @@ module.exports = {
     zeptomailToken: env.ZEPTOMAIL_TOKEN,
     from: env.MAIL_FROM,
     fromName: env.MAIL_FROM_NAME,
+    // Trailing slash dropped so links can be built by appending a path.
+    dashboardUrl: env.DASHBOARD_URL.replace(/\/+$/, ''),
   },
 
   // TEMPORARY — campaign only, remove with src/api/promo/.

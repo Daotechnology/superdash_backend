@@ -84,6 +84,19 @@ const detailTable = (rows) => `
     ${rows.join('')}
   </table>`;
 
+// A call-to-action button. Built from a table with inline styles, not a styled
+// <a> alone, because Outlook ignores padding and background on links: this is
+// the form that renders as a button in Outlook, Gmail and Apple Mail alike.
+const button = (label, href) => `
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 20px;">
+    <tr>
+      <td align="center" bgcolor="${BRAND_GREEN}" style="border-radius:6px;background:${BRAND_GREEN};">
+        <a href="${esc(href)}" target="_blank"
+           style="display:inline-block;padding:12px 26px;font-size:15px;font-weight:bold;line-height:20px;color:#ffffff;text-decoration:none;border-radius:6px;">${esc(label)}</a>
+      </td>
+    </tr>
+  </table>`;
+
 module.exports = {
-  shell, paragraph, detailRow, detailTable, esc, BRAND_GREEN, INK, MUTED,
+  shell, paragraph, detailRow, detailTable, button, esc, BRAND_GREEN, INK, MUTED,
 };
