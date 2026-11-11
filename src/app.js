@@ -2,6 +2,7 @@
 
 require('express-async-errors');
 
+const path = require('path');
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
@@ -26,6 +27,16 @@ const createApp = () => {
   app.use(compression());
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+  // Public static files - the email logo (src/assets/email/qoray-logo.jpg,
+  // referenced by MAIL_LOGO_IMAGE). Before the rate limiter, so mail apps
+  // fetching images aren't counted as API traffic. Cross-origin, as
+  // helmet's default same-origin policy would stop webmail loading it.
+  app.use('/assets', express.static(path.join(__dirname, 'assets'), {
+    maxAge: '7d',
+    index: false,
+    setHeaders: (res) => res.set('Cross-Origin-Resource-Policy', 'cross-origin'),
+  }));
 
   if (config.isDev) {
     app.use(morgan('dev'));
