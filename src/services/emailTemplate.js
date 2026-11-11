@@ -1,5 +1,7 @@
 'use strict';
 
+const config = require('../config');
+
 // Branded shell for transactional account email.
 //
 // Deliberately a separate file from src/api/promo/emails.js, which carries a
@@ -22,6 +24,8 @@ const MUTED = '#555555';
 // correctly.
 const HEADER_IMAGE = process.env.MAIL_HEADER_IMAGE || '';
 const LOGO_IMAGE = process.env.MAIL_LOGO_IMAGE || '';
+// Shown in every email's footer (MAIL_CONTACT_EMAIL, validated in config).
+const CONTACT_EMAIL = config.mail.contactEmail;
 
 // Names and role names reach these templates from the database, where an
 // admin typed them. They are interpolated into HTML, so they are escaped — an
@@ -51,6 +55,9 @@ const footer = () => `
     : `<span style="font-family:Helvetica,Arial,sans-serif;font-size:22px;font-weight:bold;letter-spacing:1px;color:${INK};">QORAY</span>`}
       </div>
       <p style="margin:14px 0 0;font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:${MUTED};">
+        Questions? Contact <a href="mailto:${esc(CONTACT_EMAIL)}" style="color:${BRAND_GREEN};text-decoration:none;">${esc(CONTACT_EMAIL)}</a>.
+      </p>
+      <p style="margin:6px 0 0;font-family:Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:${MUTED};">
         This is an automated message from SuperDash. Please do not reply to it.
       </p>
     </td>

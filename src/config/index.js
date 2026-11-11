@@ -76,6 +76,8 @@ const schema = Joi.object({
   MAIL_FROM_NAME: Joi.string().allow('').default('Qoray Mobility'),
   // Where account emails send people to sign in (the invitation button).
   DASHBOARD_URL: Joi.string().uri({ scheme: ['https', 'http'] }).default('https://superdash.qoray.co'),
+  // The contact address in the footer of every SuperDash email.
+  MAIL_CONTACT_EMAIL: Joi.string().email().default('info@qoraymobility.com'),
 
   // TEMPORARY — Independence Day campaign (October 2026). Google Apps Script
   // Web App /exec URL that appends each signup to the live sheet the station
@@ -167,6 +169,7 @@ module.exports = {
     fromName: env.MAIL_FROM_NAME,
     // Trailing slash dropped so links can be built by appending a path.
     dashboardUrl: env.DASHBOARD_URL.replace(/\/+$/, ''),
+    contactEmail: env.MAIL_CONTACT_EMAIL,
   },
 
   // TEMPORARY — campaign only, remove with src/api/promo/.
