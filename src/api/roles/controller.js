@@ -6,6 +6,7 @@ const { User } = require('../../models/user');
 const { NotFoundError, ConflictError } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
 const { recordAudit } = require('../../services/audit');
+const logger = require('../../utils/logger');
 
 const shapeRole = (role, userCount) => ({
   id: role._id,
@@ -98,7 +99,15 @@ const updateRole = async (req, res) => {
     targetLabel: role.name,
     metadata: { changes: req.body },
   });
-  return success(res, shapeRole(role, userCount), 'Role updated');
+  const ignored = req.ignoredFields ?? [];
+  if (ignored.length) {
+    logger.warn({ role_id: String(role._id), ignored_fields: ignored }, 'role update: ignored unknown fields');
+  }
+  return success(
+    res,
+    { ...shapeRole(role, userCount), ...(ignored.length && { ignored_fields: ignored }) },
+    ignored.length ? `Role updated; ignored unknown fields: ${ignored.join(', ')}` : 'Role updated',
+  );
 };
 
 // DELETE /roles/:id
