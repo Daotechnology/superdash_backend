@@ -10,6 +10,7 @@ const {
 } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
 const { recordAudit } = require('../../services/audit');
+const { seesAllStations } = require('../../models/permissions');
 const { createAccount, resendWelcome: sendWelcomeAgain } = require('../../services/accountProvisioning');
 const { revokeAllForUser } = require('../../models/refreshToken');
 const logger = require('../../utils/logger');
@@ -188,7 +189,8 @@ const deleteUser = async (req, res) => {
 // user's role sees every station whatever is assigned.
 const shapeUserStations = (user, stations) => ({
   user_id: user._id,
-  unrestricted: (user.role_id?.permissions ?? []).includes('*'),
+  // Sees every station: full access, or "View all stations".
+  unrestricted: seesAllStations(user.role_id?.permissions ?? []),
   stations: stations.map((s) => ({
     id: s._id, name: s.name, station_id: s.station_id, type: s.type, status: s.status,
   })),

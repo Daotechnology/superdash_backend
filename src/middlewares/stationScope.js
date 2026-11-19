@@ -2,6 +2,7 @@
 
 const mongoose = require('mongoose');
 const { User } = require('../models/user');
+const { seesAllStations } = require('../models/permissions');
 const { NotFoundError } = require('../utils/errors');
 
 // Station-level access control for the /stations router.
@@ -12,9 +13,11 @@ const { NotFoundError } = require('../utils/errors');
 // read from Mongo on every request rather than embedded in the JWT, so
 // assigning or unassigning a station takes effect immediately instead of at
 // the user's next login.
+//
+// stations.view_all lifts the restriction the same way: every station, and
+// whatever their other station permissions allow on each of them.
 const loadStationScope = async (req, res, next) => {
-  const perms = req.user?.permissions ?? [];
-  if (perms.includes('*')) {
+  if (seesAllStations(req.user?.permissions ?? [])) {
     req.stationScope = null;
     return next();
   }

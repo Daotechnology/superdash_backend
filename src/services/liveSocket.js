@@ -7,6 +7,7 @@ const { User } = require('../models/user');
 const { Station } = require('../models/station');
 const { liveSessionsForStation, liveSession } = require('./liveSessions');
 const { hasPermission } = require('../middlewares/auth');
+const { seesAllStations } = require('../models/permissions');
 const { registerWsRoute, authenticateSocket, startHeartbeat } = require('./wsRouter');
 
 // WebSocket feed for live charging sessions: wss://<host>/ws/sessions?token=<JWT>
@@ -116,7 +117,7 @@ const resolveStation = (sid) => {
 // without the wildcard only sees the stations assigned to them. Read fresh on
 // each subscribe so an assignment change applies without reconnecting.
 const canSeeStation = async (user, stationId) => {
-  if ((user.permissions ?? []).includes('*')) return true;
+  if (seesAllStations(user.permissions ?? [])) return true;
   const u = await User.findById(user.id).select('station_ids').lean();
   return (u?.station_ids ?? []).some((id) => String(id) === String(stationId));
 };

@@ -6,7 +6,7 @@ const config = require('../config');
 const { StatusCodes } = require('http-status-codes');
 const { AppError, UnauthorizedError, ForbiddenError } = require('../utils/errors');
 const userModel = require('../models/user');
-const { normalize } = require('../models/permissions');
+const { normalize, withImplied } = require('../models/permissions');
 
 const authenticate = (req, res, next) => {
   const header = req.headers.authorization;
@@ -42,7 +42,7 @@ const authenticate = (req, res, next) => {
 const effectivePermissions = (user) => {
   const perms = user?.permissions ?? [];
   if (user && user.effectivePermissions) return user.effectivePermissions;
-  const set = perms.includes('*') ? null : new Set(normalize(perms));
+  const set = perms.includes('*') ? null : withImplied(normalize(perms));
   if (user) user.effectivePermissions = set;
   return set;
 };

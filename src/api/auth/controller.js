@@ -8,7 +8,7 @@ const refreshTokens = require('../../models/refreshToken');
 const { BadRequestError, UnauthorizedError, NotFoundError } = require('../../utils/errors');
 const { success, created } = require('../../utils/response');
 const { recordAudit } = require('../../services/audit');
-const { PERMISSIONS, normalize } = require('../../models/permissions');
+const { PERMISSIONS, normalize, withImplied } = require('../../models/permissions');
 const logger = require('../../utils/logger');
 const { User } = require('../../models/user');
 const passwordResets = require('../../models/passwordReset');
@@ -16,7 +16,9 @@ const { sendPasswordResetCodeEmail } = require('../../services/email');
 
 const SALT_ROUNDS = 12;
 
-const effectiveKeys = (perms = []) => (perms.includes('*') ? [...PERMISSIONS] : normalize(perms));
+const effectiveKeys = (perms = []) => (perms.includes('*')
+  ? [...PERMISSIONS]
+  : PERMISSIONS.filter((k) => withImplied(normalize(perms)).has(k)));
 
 const sanitize = (user) => ({
   id: user._id,

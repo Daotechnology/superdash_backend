@@ -7,6 +7,7 @@ const { User } = require('../../models/user');
 const { stationScopeFilter } = require('../../middlewares/stationScope');
 const { stationIdsWithTypes } = require('../../models/chargerType');
 const { recordAudit } = require('../../services/audit');
+const { seesAllStations } = require('../../models/permissions');
 const { NotFoundError, BadRequestError, ConflictError } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
 const { geocode } = require('../../utils/geocoder');
@@ -728,7 +729,8 @@ const shapeAdmin = (user) => ({
   email: user.email,
   role: user.role_id ? { id: user.role_id._id, name: user.role_id.name } : null,
   status: user.status,
-  unrestricted: (user.role_id?.permissions ?? []).includes('*'),
+  // Sees every station: full access, or "View all stations".
+  unrestricted: seesAllStations(user.role_id?.permissions ?? []),
 });
 
 const findStationAdmins = (stationId) =>

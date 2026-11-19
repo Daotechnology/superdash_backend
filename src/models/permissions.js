@@ -25,7 +25,13 @@ const CATALOG = [
     module: 'stations',
     label: 'Stations',
     permissions: [
-      ['stations.view', 'View stations'],
+      // Station managers: only the stations assigned to them
+      // (POST /stations/:id/admins, middlewares/stationScope.js).
+      ['stations.view', 'View assigned stations'],
+      // Head office / network managers: every station, no assignment needed,
+      // and they act on all of them within their other station permissions.
+      // Includes stations.view (see IMPLIES).
+      ['stations.view_all', 'View all stations'],
       ['stations.create', 'Create station'],
       ['stations.edit', 'Edit station'],
       ['stations.delete', 'Delete station'],
@@ -305,6 +311,24 @@ const catalog = () => CATALOG.map((m) => ({
   permissions: m.permissions.map(([key, label]) => ({ key, label })),
 }));
 
+// Permissions that include others. Applied when access is checked, not
+// stored on roles, so a role keeps exactly the boxes that were ticked:
+// someone given only "View all stations" must still get through the station
+// routes, which require stations.view.
+const IMPLIES = {
+  'stations.view_all': ['stations.view'],
+};
+
+const withImplied = (keys) => {
+  const out = new Set(keys);
+  for (const k of keys) (IMPLIES[k] ?? []).forEach((x) => out.add(x));
+  return out;
+};
+
+// Whether a permission list sees every station rather than only assigned
+// ones: the wildcard, or stations.view_all.
+const seesAllStations = (perms = []) => perms.includes('*') || normalize(perms).includes('stations.view_all');
+
 module.exports = {
-  PERMISSIONS, PERMISSION_SET, LEGACY, isLegacy, normalize, catalog,
+  PERMISSIONS, PERMISSION_SET, LEGACY, isLegacy, normalize, catalog, withImplied, seesAllStations,
 };
