@@ -2,6 +2,7 @@
 
 const axios = require('axios');
 const config = require('../../config');
+const { listSwapCabinets } = require('../../utils/aggregatorRegistry');
 const { success } = require('../../utils/response');
 
 // OEMs that run swap cabinets (excludes teltonika which is GPS only)
@@ -11,16 +12,9 @@ const OEM_TO_PROVIDER = { kingborh: 'kingbo', jinpeng: 'jinpeng' };
 // superdash provider name → aggregator OEM name
 const PROVIDER_TO_OEM = { kingbo: 'kingborh', jinpeng: 'jinpeng' };
 
-const fetchAggregatorCabinets = async (oem = '') => {
-  const params = { limit: 200, page: 1 };
-  if (oem) params.oem = oem;
-  const { data } = await axios.get(`${config.aggregator.baseUrl}/api/v1/cabinets`, {
-    params,
-    headers: { 'X-Api-Key': config.aggregator.apiKey },
-    timeout: 10000,
-  });
-  return Array.isArray(data?.data) ? data.data : [];
-};
+// Swap cabinets from the aggregator registry - every page, swap OEMs only.
+// See utils/aggregatorRegistry.js for why it can't be one page of everything.
+const fetchAggregatorCabinets = (oem = '') => listSwapCabinets(oem || null);
 
 const fetchBatteryBMS = async (cabinetId, slotNo) => {
   if (!cabinetId || !slotNo) return null;

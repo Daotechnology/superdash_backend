@@ -4,6 +4,7 @@ const axios = require('axios');
 const { KingborhBattery, KingborhHistory } = require('../../models/battery');
 const { Cabinet, Station } = require('../../models/station');
 const config = require('../../config');
+const { listSwapCabinets } = require('../../utils/aggregatorRegistry');
 const { success } = require('../../utils/response');
 const { NotFoundError } = require('../../utils/errors');
 
@@ -218,15 +219,11 @@ const fetchBatterySwaps = async (batteryId, limit = 20) => {
   }
 };
 
-// Search all non-Kingborh aggregator cabinets for a slot containing this battery.
+// Search every swap cabinet's slots for this battery.
 const findBatteryInSlots = async (batteryId) => {
   try {
-    const { data: cabData } = await axios.get(`${config.aggregator.baseUrl}/api/v1/cabinets`, {
-      params: { limit: 200, page: 1 },
-      headers: { 'X-Api-Key': config.aggregator.apiKey },
-      timeout: 8000,
-    });
-    const cabs = (cabData?.data ?? []).filter((c) => c.oem !== 'teltonika');
+    // Every page, swap OEMs only - see utils/aggregatorRegistry.js.
+    const cabs = await listSwapCabinets(null, { timeout: 8000 });
     const slotLists = await Promise.all(cabs.map((c) => fetchCabinetSlots(c.cabinet_id)));
     // A battery can appear in multiple slots if cabinet data is stale (moved but old slot not yet cleared).
     // Return the most recently updated occurrence so detail matches the current location.

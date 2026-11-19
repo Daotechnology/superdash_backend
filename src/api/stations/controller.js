@@ -14,6 +14,7 @@ const config = require('../../config');
 const { ensureMaintenanceTask } = require('../../services/maintenanceLink');
 const { getChargeBoxAvailability } = require('../../services/chargeBoxAvailability');
 const { cachedAggregatorGet } = require('../../utils/aggregatorCache');
+const { listSwapCabinets } = require('../../utils/aggregatorRegistry');
 const { liveSessionsForStation } = require('../../services/liveSessions');
 
 // ── Station ID generator ─────────────────────────────────────────────────────
@@ -853,23 +854,27 @@ const PROVIDER_TO_OEM = {
   jinpeng: 'jinpeng',
 };
 
+// Swap cabinets the aggregator knows, for picking one to add to a station.
+// Always swap cabinets only: without a provider this used to pass paging
+// straight through to the whole registry, whose first pages are GPS
+// trackers. Same response shape as before ({ data, meta }).
 const listAvailableCabinets = async (req, res) => {
-  const { provider, page = 1, limit = 100 } = req.query;
+  const { provider } = req.query;
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
 
-  const params = { page, limit };
+  let oem = null;
   if (provider) {
-    const oem = PROVIDER_TO_OEM[provider];
+    oem = PROVIDER_TO_OEM[provider];
     if (!oem) throw new BadRequestError(`Unknown provider: ${provider}`);
-    params.oem = oem;
   }
 
-  const { data } = await axios.get(`${config.aggregator.baseUrl}/api/v1/cabinets`, {
-    params,
-    headers: { 'X-Api-Key': config.aggregator.apiKey },
-    timeout: 8000,
+  const all = (await listSwapCabinets(oem, { timeout: 8000 }))
+    .sort((a, b) => String(a.cabinet_id).localeCompare(String(b.cabinet_id)));
+  return success(res, {
+    data: all.slice((page - 1) * limit, page * limit),
+    meta: { page, limit, total: all.length },
   });
-
-  return success(res, data);
 };
 
 module.exports = {
