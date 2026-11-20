@@ -26,7 +26,8 @@ const listQuery = Joi.object({
   ...scopeQuery,
   // schedule = still to be served; history = completed, no-show, cancelled.
   view: Joi.string().valid('schedule', 'history', 'all'),
-  status: Joi.string().valid('reserved', 'cancelled', 'completed', 'no_show'),
+  status: Joi.string().valid('pending_payment', 'reserved', 'cancelled', 'completed', 'no_show', 'expired'),
+  billing: Joi.string().valid('subscription', 'pay_per_session'),
   scope: Joi.string().valid('upcoming', 'past', 'all'),
   search: Joi.string().trim().max(100).allow(''),
   page: Joi.number().integer().min(1),
@@ -34,7 +35,16 @@ const listQuery = Joi.object({
 });
 
 const eventSchema = Joi.object({
-  type: Joi.string().valid('priority_booking.extended', 'priority_booking.late_fee_refund_due').required(),
+  type: Joi.string().valid(
+    'priority_booking.confirmed',
+    'priority_booking.cancelled',
+    'priority_booking.reminder',
+    'priority_booking.session_complete',
+    'priority_booking.extended',
+    'priority_booking.late_fee_refund_due',
+    'priority_booking.session_paid',
+    'priority_booking.session_refund_due',
+  ).required(),
   message: Joi.string().max(1000).required(),
   station_id: Joi.string().allow('', null),
   booking_reference: Joi.string().max(40).required(),

@@ -162,6 +162,55 @@ const sendPasswordResetCodeEmail = ({ email, name, code, minutes }) => {
   });
 };
 
+// What a Priority Charge booking event is called in the email subject.
+const BOOKING_EVENT_TITLES = {
+  'priority_booking.confirmed': 'New priority booking',
+  'priority_booking.cancelled': 'Priority booking cancelled',
+  'priority_booking.reminder': 'Priority booking coming up',
+  'priority_booking.session_complete': 'Priority charge completed',
+  'priority_booking.extended': 'Priority booking extended',
+  'priority_booking.session_paid': 'Priority session paid',
+  'priority_booking.session_refund_due': 'Refund due on a priority booking',
+  'priority_booking.late_fee_refund_due': 'Refund due on a priority booking',
+};
+
+/**
+ * Tells a station's staff about a Priority Charge booking event - one email
+ * per recipient, sent alongside the in-app notification (see
+ * api/priority-bookings/controller.js receiveEvent). Returns sendMail's
+ * boolean.
+ */
+const sendStationBookingEmail = ({
+  to, name, type, message, stationName, bookingRef, customerName, licensePlate, date, slot,
+}) => {
+  const title = BOOKING_EVENT_TITLES[type] ?? 'Priority booking update';
+  const subject = `${title}: ${bookingRef}${stationName ? ` at ${stationName}` : ''}`;
+  const rows = [
+    ['Booking', bookingRef],
+    ['Station', stationName],
+    ['Customer', customerName],
+    ['Vehicle', licensePlate],
+    ['Date', date],
+    ['Slot', slot],
+  ].filter(([, v]) => v);
+
+  const html = tpl.shell(title, [
+    tpl.paragraph(`Hi ${tpl.esc(name || 'there')},`),
+    tpl.paragraph(tpl.esc(message)),
+    tpl.detailTable(rows.map(([k, v]) => tpl.detailRow(k, v))),
+    tpl.button('Open Priority bookings', config.mail.dashboardUrl),
+  ].join(''));
+
+  const text = `Hi ${name || 'there'},\n\n${message}\n\n`
+    + rows.map(([k, v]) => `${k}: ${v}`).join('\n')
+    + `\n\nOpen SuperDash: ${config.mail.dashboardUrl}\n`;
+
+  return sendMail({
+    to, toName: name, subject, html, text,
+  });
+};
+
 module.exports = {
+  sendStationBookingEmail,
   sendMail, sendUserCreatedEmail, sendPromoEmail, sendPasswordResetCodeEmail,
 };

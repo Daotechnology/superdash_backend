@@ -5,6 +5,9 @@ const { canAccessStation } = require('../../middlewares/stationScope');
 const { NotFoundError } = require('../../utils/errors');
 const mongoose = require('mongoose');
 const { Notification } = require('../../models/notification');
+const { User } = require('../../models/user');
+const { sendStationBookingEmail } = require('../../services/email');
+const logger = require('../../utils/logger');
 const { success, created } = require('../../utils/response');
 
 // Priority bay bookings live in the Qoray Priority Charge service; these
@@ -80,6 +83,34 @@ const bookingSummary = async (req, res) => {
 // about a booking, e.g. the customer paid the late fee and the bay is held
 // longer. Shown in the notifications feed to users who can see the station.
 // A retried delivery of the same event creates no second notification.
+// Emails every active user assigned to the station (POST /stations/:id/admins)
+// about a booking event. Best effort and not awaited: the in-app notification
+// is already saved, and a mail outage must not make the Priority Charge
+// service retry the event.
+const emailStationStaff = async (stationId, event) => {
+  if (!stationId) return;
+  const staff = await User.find({ station_ids: stationId, status: 'active' }).select('email name').lean();
+  const results = await Promise.all(staff.map((u) => sendStationBookingEmail({
+    to: u.email,
+    name: u.name,
+    type: event.type,
+    message: event.message,
+    stationName: event.station_name,
+    bookingRef: event.booking_reference,
+    customerName: event.customer_name,
+    licensePlate: event.license_plate,
+    date: event.date,
+    slot: event.slot,
+  })));
+  logger.info(
+    {
+      type: event.type, booking: event.booking_reference, station_id: String(stationId),
+      recipients: staff.length, sent: results.filter(Boolean).length,
+    },
+    'priority booking event emailed to station staff',
+  );
+};
+
 const receiveEvent = async (req, res) => {
   const { type, message, station_id: stationId, booking_reference: ref, ...data } = req.body;
   const dedupeKey = `${type}|${ref}|${data.payment_reference ?? ''}`;
@@ -91,6 +122,11 @@ const receiveEvent = async (req, res) => {
       booking_reference: ref,
       data,
       dedupe_key: dedupeKey,
+    });
+    // Only a newly recorded event is emailed; a retried one (duplicate
+    // dedupe_key, below) was already sent.
+    emailStationStaff(n.station_id, req.body).catch((err) => {
+      logger.error({ err, type, booking: ref }, 'failed to email station staff about a booking event');
     });
     return created(res, { id: n._id }, 'Notification created');
   } catch (err) {
