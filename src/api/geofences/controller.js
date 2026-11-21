@@ -7,6 +7,8 @@ const {
 } = require('../../models/geofence');
 const { Notification } = require('../../models/notification');
 const { FleetAsset } = require('../../models/fleet');
+const { geofencePositions } = require('../../services/batteryFleet');
+const logger = require('../../utils/logger');
 const { NotFoundError, ConflictError } = require('../../utils/errors');
 const {
   success, created, noContent, paginated,
@@ -87,12 +89,26 @@ const breachTypeFor = (zoneType, status) => {
   return status === 'inside' ? 'entered_zone' : 'left_zone'; // 'both'
 };
 
-// Fetches every tracker once, keyed by asset_id — shared by every handler
-// below that needs live positions for one or more zones' assigned assets.
-const buildStatusIndex = async () => {
-  const trackers = await fetchAllTrackers();
-  return Object.fromEntries(trackers.map((t) => [t.asset_id, t]));
+// Every tracker and battery position, keyed by asset_id — shared by every
+// handler below that needs live positions for one or more zones' assigned
+// assets. Batteries are assets too (assigned by battery ID); trackers win on
+// the unlikely clash of IDs. batteriesOk is false when the battery feed could
+// not be read, so its batteries are missing rather than truly unlocated.
+const loadPositions = async () => {
+  const [trackers, batteries] = await Promise.all([
+    fetchAllTrackers(),
+    geofencePositions().catch((err) => {
+      logger.warn({ err: err.message }, 'geofences: battery positions unavailable');
+      return null;
+    }),
+  ]);
+  return {
+    byAssetId: Object.fromEntries([...(batteries ?? []), ...trackers].map((t) => [t.asset_id, t])),
+    batteriesOk: batteries !== null,
+  };
 };
+
+const buildStatusIndex = async () => (await loadPositions()).byAssetId;
 
 // ── Zones ────────────────────────────────────────────────────────────────────
 
@@ -332,7 +348,7 @@ const listBreaches = async (req, res) => {
 // re-immobilize itself on every check.
 const checkBreaches = async (req, res) => {
   const assignments = await GeofenceAsset.find().populate('geofence_id').lean();
-  const trackerByAssetId = await buildStatusIndex();
+  const { byAssetId: trackerByAssetId, batteriesOk } = await loadPositions();
 
   const relevantAssetIds = [...new Set(assignments.map((a) => a.asset_id))];
   const metaDocs = await FleetAsset.find({ asset_id: { $in: relevantAssetIds } }).lean();
@@ -342,6 +358,10 @@ const checkBreaches = async (req, res) => {
 
   for (const a of assignments) {
     if (!a.geofence_id) continue; // zone was deleted, assignment is orphaned
+    // With the battery feed down, an asset missing from the index may be a
+    // battery we simply could not read — not checked, rather than logged as
+    // a location_unknown breach it never had.
+    if (!batteriesOk && !trackerByAssetId[a.asset_id]) continue;
     const zone = a.geofence_id;
     const tracker = trackerByAssetId[a.asset_id] ?? null;
     const status = computeStatus(zone, tracker?.location ?? null);
