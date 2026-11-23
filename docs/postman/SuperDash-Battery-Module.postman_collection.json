@@ -1,0 +1,413 @@
+{
+  "info": {
+    "name": "SuperDash - Battery Module",
+    "description": "Battery module endpoints. Run 'Login (saves token)' first. Turning a battery off is not available: no battery protocol (Jinpeng, Kingborh, Tower) has a command for it.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Login (saves token)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/auth/login",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "auth",
+            "login"
+          ]
+        },
+        "description": "Logs in and stores the access token in the {{token}} collection variable, used by every other request.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"you@example.com\",\n  \"password\": \"your-password\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const j = pm.response.json();",
+              "const t = j?.data?.access_token ?? j?.data?.token;",
+              "if (t) pm.collectionVariables.set('token', t);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Battery summary",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/batteries/summary",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "batteries",
+            "summary"
+          ],
+          "query": [
+            {
+              "key": "search",
+              "value": "",
+              "description": "Part of a battery ID, any case",
+              "disabled": true
+            },
+            {
+              "key": "oem",
+              "value": "jinpeng",
+              "description": "jinpeng | kingborh (kingbo also accepted)",
+              "disabled": true
+            },
+            {
+              "key": "online",
+              "value": "true",
+              "description": "true | false (online | offline also accepted)",
+              "disabled": true
+            },
+            {
+              "key": "status",
+              "value": "charging",
+              "description": "faulty | alarm | charging | discharging | idle | unknown",
+              "disabled": true
+            },
+            {
+              "key": "fleet_id",
+              "value": "",
+              "description": "A fleet's _id",
+              "disabled": true
+            },
+            {
+              "key": "in_cabinet",
+              "value": "false",
+              "description": "true | false",
+              "disabled": true
+            }
+          ]
+        },
+        "description": "Summary cards: total, average_soc, active (online and out of a cabinet, i.e. on a bike), online, offline, faulty, alarm, charging, in_cabinet. Takes the same filters as the list. Needs batteries.view."
+      }
+    },
+    {
+      "name": "Battery list",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/batteries?sort=last_seen&order=desc&page=1&limit=20",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "batteries"
+          ],
+          "query": [
+            {
+              "key": "search",
+              "value": "",
+              "description": "Part of a battery ID, any case",
+              "disabled": true
+            },
+            {
+              "key": "oem",
+              "value": "jinpeng",
+              "description": "jinpeng | kingborh (kingbo also accepted)",
+              "disabled": true
+            },
+            {
+              "key": "online",
+              "value": "true",
+              "description": "true | false (online | offline also accepted)",
+              "disabled": true
+            },
+            {
+              "key": "status",
+              "value": "charging",
+              "description": "faulty | alarm | charging | discharging | idle | unknown",
+              "disabled": true
+            },
+            {
+              "key": "fleet_id",
+              "value": "",
+              "description": "A fleet's _id",
+              "disabled": true
+            },
+            {
+              "key": "in_cabinet",
+              "value": "false",
+              "description": "true | false",
+              "disabled": true
+            },
+            {
+              "key": "sort",
+              "value": "last_seen",
+              "description": "last_seen (default) | battery_id | soc | soh",
+              "disabled": false
+            },
+            {
+              "key": "order",
+              "value": "desc",
+              "description": "asc | desc",
+              "disabled": false
+            },
+            {
+              "key": "page",
+              "value": "1",
+              "description": "",
+              "disabled": false
+            },
+            {
+              "key": "limit",
+              "value": "20",
+              "description": "Max 200",
+              "disabled": false
+            }
+          ]
+        },
+        "description": "Battery fleet list. Each row: battery_id, oem, soc, soh, online, status, cabinet {cabinet_id, box_no, cabinet_name, station_id, station_name} (null when not in a cabinet), fleet {id, name} (null when in no fleet), last_seen. Paged: meta has page, limit, total, totalPages. Needs batteries.view."
+      }
+    },
+    {
+      "name": "Battery detail",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/batteries/{{battery_id}}?period=7d",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "batteries",
+            "{{battery_id}}"
+          ],
+          "query": [
+            {
+              "key": "period",
+              "value": "7d",
+              "description": "Health history window: 24h | 7d | 30d",
+              "disabled": false
+            }
+          ]
+        },
+        "description": "Everything in a list row plus: last_cabinet, location {latitude, longitude, accuracy gps|cabinet|approximate, speed_kmh, at}, last_gps_fix, last_approximate_fix, electrical (voltage, current, power, temperatures, cell voltages and spread, motion/control state), lifecycle (soh, cycles, cycles_remaining, capacity, manufactured, bms_version, fault, alarm, diagnosis), distance (odometer, last 24h/7d/30d km), health_history (hourly points), swaps, geofences. Needs batteries.view."
+      }
+    },
+    {
+      "name": "Battery history",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/batteries/{{battery_id}}/history",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "batteries",
+            "{{battery_id}}",
+            "history"
+          ],
+          "query": [
+            {
+              "key": "from",
+              "value": "",
+              "description": "Date (2026-11-21) or ISO timestamp; default 7 days ago",
+              "disabled": true
+            },
+            {
+              "key": "to",
+              "value": "",
+              "description": "Date or ISO timestamp; default now",
+              "disabled": true
+            }
+          ]
+        },
+        "description": "Hourly history points (soc, soh, cycles, voltage_v, current_a, temp_c, mileage_km, lat, lng) and distance_km for the window. Kept 30 days. Needs batteries.view."
+      }
+    },
+    {
+      "name": "Battery geofences",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/batteries/{{battery_id}}/geofences",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "batteries",
+            "{{battery_id}}",
+            "geofences"
+          ]
+        },
+        "description": "The zones the battery is assigned to, with live inside/outside status. Needs batteries.view and geofences.view."
+      }
+    },
+    {
+      "name": "Add battery to geofence",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/batteries/{{battery_id}}/geofences",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "batteries",
+            "{{battery_id}}",
+            "geofences"
+          ]
+        },
+        "description": "Assigns the battery to a zone. 404 if the zone does not exist or the battery has never reported. Needs batteries.view and geofences.assign_assets.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"geofence_id\": \"{{geofence_id}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Remove battery from geofence",
+      "request": {
+        "method": "DELETE",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/batteries/{{battery_id}}/geofences/{{geofence_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "batteries",
+            "{{battery_id}}",
+            "geofences",
+            "{{geofence_id}}"
+          ]
+        },
+        "description": "204 when removed; 404 if the battery is not in that zone. Needs batteries.view and geofences.assign_assets."
+      }
+    },
+    {
+      "name": "Assign batteries to a fleet (existing endpoint)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/fleets/{{fleet_id}}/assets",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "fleets",
+            "{{fleet_id}}",
+            "assets"
+          ]
+        },
+        "description": "Existing fleet endpoint; works with battery IDs. Needs fleets.assign_assets.",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"asset_ids\": [\n    \"{{battery_id}}\"\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://superdash.qoraymobility.com/api/v1"
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "battery_id",
+      "value": "BT106008012ZXHD231201537"
+    },
+    {
+      "key": "geofence_id",
+      "value": ""
+    },
+    {
+      "key": "fleet_id",
+      "value": ""
+    }
+  ]
+}

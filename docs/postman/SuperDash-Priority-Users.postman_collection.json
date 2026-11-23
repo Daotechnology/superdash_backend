@@ -1,0 +1,162 @@
+{
+  "info": {
+    "name": "SuperDash - Priority Charge Users",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Priority Charge Users page. All need the priority_users.view permission. Run 'Login (saves token)' first."
+  },
+  "item": [
+    {
+      "name": "Login (saves token)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const j = pm.response.json();",
+              "const t = j?.data?.access_token ?? j?.data?.token;",
+              "if (t) pm.collectionVariables.set('token', t);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/auth/login",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "auth",
+            "login"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"you@example.com\",\n  \"password\": \"your-password\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "description": "Logs in and stores the access token in {{token}}."
+      }
+    },
+    {
+      "name": "Users summary",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/priority-users/summary",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "priority-users",
+            "summary"
+          ]
+        },
+        "description": "Tiles: total_users, active_subscribers, expired, cancelled, no_subscription (never had a paid plan)."
+      }
+    },
+    {
+      "name": "Users list",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/priority-users?page=1&limit=20",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "priority-users"
+          ],
+          "query": [
+            {
+              "key": "search",
+              "value": "",
+              "description": "Name, email, phone, plate or customer code (QPC-\u2026)",
+              "disabled": true
+            },
+            {
+              "key": "status",
+              "value": "active",
+              "description": "active | expired | cancelled | none (never subscribed)",
+              "disabled": true
+            },
+            {
+              "key": "page",
+              "value": "1",
+              "description": "",
+              "disabled": false
+            },
+            {
+              "key": "limit",
+              "value": "20",
+              "description": "Max 200",
+              "disabled": false
+            }
+          ]
+        },
+        "description": "Each row: id, customer_code, name, email, phone, subscription_status, subscription {plan_name, status, used_kwh, allowance_kwh, ends_at} or null, kwh_used (0 without a plan), kwh_allowance, sessions, total_kwh, vehicle {make, license_plate}, joined_at. Newest first; meta has page, limit, total, totalPages."
+      }
+    },
+    {
+      "name": "User detail",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/priority-users/{{user_id}}",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "priority-users",
+            "{{user_id}}"
+          ]
+        },
+        "description": "Everything in a row plus: stats {total_kwh, sessions, bookings, joined_at}, current_subscription (with reference, amount_paid, paid_at, card_last4), subscription_history, charge_schedules (every booking, newest first), kwh_usage {months: [{month, label, kwh, sessions}] since joining, total_kwh, sessions}."
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://superdash.qoraymobility.com/api/v1"
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "user_id",
+      "value": ""
+    }
+  ]
+}

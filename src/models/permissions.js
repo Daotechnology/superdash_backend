@@ -183,6 +183,13 @@ const CATALOG = [
     ],
   },
   {
+    module: 'priority_users',
+    label: 'Priority Charge Users',
+    permissions: [
+      ['priority_users.view', 'View Priority Charge customers, their plans, bookings and usage'],
+    ],
+  },
+  {
     module: 'charger_types',
     label: 'Charger Types',
     permissions: [

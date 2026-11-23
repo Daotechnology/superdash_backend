@@ -28,6 +28,7 @@ const apiClientRoutes = require('./api-clients/routes');
 const priorityPlanRoutes = require('./priority-plans/routes');
 const chargerTypeRoutes = require('./charger-types/routes');
 const priorityBookingRoutes = require('./priority-bookings/routes');
+const priorityUserRoutes = require('./priority-users/routes');
 
 const router = Router();
 
@@ -59,6 +60,7 @@ router.use('/priority-plans', priorityPlanRoutes);
 router.use('/charger-types', chargerTypeRoutes);
 // Priority bay bookings, read from the Qoray Priority Charge service.
 router.use('/priority-bookings', priorityBookingRoutes);
+router.use('/priority-users', priorityUserRoutes);
 router.use('/promo', promoRoutes); // TEMPORARY — campaign, see above
 
 module.exports = router;
