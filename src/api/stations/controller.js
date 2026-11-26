@@ -12,6 +12,7 @@ const { NotFoundError, BadRequestError, ConflictError } = require('../../utils/e
 const { success, created, noContent } = require('../../utils/response');
 const { geocode } = require('../../utils/geocoder');
 const config = require('../../config');
+const logger = require('../../utils/logger');
 const { ensureMaintenanceTask } = require('../../services/maintenanceLink');
 const { getChargeBoxAvailability } = require('../../services/chargeBoxAvailability');
 const { cachedAggregatorGet } = require('../../utils/aggregatorCache');
@@ -77,13 +78,28 @@ const buildPeriodParams = (period = '7d') => {
 };
 
 // online = all cabinets active; degraded = some offline; offline = all offline.
-const deriveStationStatus = (cabStats) => {
-  if (!cabStats.length) return 'offline';
-  const online = cabStats.filter((c) => c.status === 'online' || c.status === 'in_use').length;
-  if (online === 0) return 'offline';
-  if (online < cabStats.length) return 'degraded';
+// Device statuses that mean connected right now.
+const CONNECTED = ['online', 'in_use', 'faulted'];
+
+// A station from its devices' live statuses (cabinets: online | in_use |
+// offline; charge boxes also faulted). Online = every device connected and
+// none faulted; degraded = some connected, or a connected one faulted;
+// offline = none connected, or no devices at all.
+const deriveStationStatus = (devStats) => {
+  const connected = devStats.filter((d) => CONNECTED.includes(d.status));
+  if (!connected.length) return 'offline';
+  if (connected.length < devStats.length || connected.some((d) => d.status === 'faulted')) return 'degraded';
   return 'online';
 };
+
+// A device the aggregator returned nothing for: never reported.
+const NO_DATA = {
+  status: 'offline', uptime_pct: 0, open_alarms: 0, session_count: 0, failed_count: 0, energy_wh: 0,
+};
+
+// How far back the aggregator can measure uptime (its periodic reports expire
+// after 7 days).
+const UPTIME_RETENTION_MS = 7 * 864e5;
 
 // Fetch cabinet stats for a set of IDs from the aggregator (single call).
 const fetchCabinetStats = async (cabIDs, since, until) => {
@@ -91,15 +107,132 @@ const fetchCabinetStats = async (cabIDs, since, until) => {
   const data = await cachedAggregatorGet(
     'cabinet-stats',
     { cabinet_ids: cabIDs.join(','), since, until },
-    { timeout: 12000 },
+    { timeout: 20000 },
   );
   return Object.fromEntries((data?.data?.cabinets ?? []).map((s) => [s.cabinet_id, s]));
+};
+
+// Same, for charge boxes: chargebox_id → stats.
+const fetchChargeBoxStats = async (boxIDs, since, until) => {
+  if (!boxIDs.length) return {};
+  const data = await cachedAggregatorGet(
+    'chargebox-stats',
+    { chargebox_ids: boxIDs.join(','), since, until },
+    { timeout: 20000 },
+  );
+  return Object.fromEntries((data?.data?.chargeboxes ?? []).map((s) => [s.chargebox_id, s]));
 };
 
 // ── Stations ─────────────────────────────────────────────────────────────────
 
 // UI label → MongoDB status field
 const STATUS_MAP = { active: 'active', degraded: 'maintenance', offline: 'inactive' };
+
+const mean = (xs) => (xs.length ? +(xs.reduce((a, x) => a + x, 0) / xs.length).toFixed(1) : null);
+
+// Live figures for a set of stations over a period, from the aggregator:
+// every swap cabinet's and charge box's status, uptime, open alarms and
+// sessions. Shared by the list and the summary so they always agree.
+//
+// A stats call that fails leaves its devices unknown — station figures come
+// back null and live_status 'unknown' — rather than inventing "offline, 0%".
+const liveFigures = async (stations, period) => {
+  const ids = stations.map((s) => s._id);
+  const [allCabinets, allChargeBoxes] = await Promise.all([
+    Cabinet.find({ station_id: { $in: ids } }).lean(),
+    ChargeBox.find({ station_id: { $in: ids } }).select('station_id chargebox_id').lean(),
+  ]);
+  const group = (docs) => docs.reduce((acc, d) => {
+    (acc[d.station_id.toString()] ??= []).push(d);
+    return acc;
+  }, {});
+  const cabsByStation = group(allCabinets);
+  const boxesByStation = group(allChargeBoxes);
+
+  const { current, prev, days } = buildPeriodParams(period);
+  // Uptime is built from periodic reports the aggregator keeps for 7 days,
+  // so a previous window older than that has nothing to compare against.
+  const prevMeasurable = Date.parse(prev.since) >= Date.now() - UPTIME_RETENTION_MS;
+  const safe = (p) => p.catch((err) => {
+    logger.warn({ err: err.message }, 'stations: live stats unavailable');
+    return null;
+  });
+  // A cabinet can be listed under two stations; ask about each once.
+  const cabIDs = [...new Set(allCabinets.map((c) => c.cabinet_id))];
+  const boxIDs = [...new Set(allChargeBoxes.map((c) => c.chargebox_id))];
+  const [cabNow, cabPrev, boxNow, boxPrev] = await Promise.all([
+    cabIDs.length ? safe(fetchCabinetStats(cabIDs, current.since, current.until)) : {},
+    cabIDs.length && prevMeasurable ? safe(fetchCabinetStats(cabIDs, prev.since, prev.until)) : null,
+    boxIDs.length ? safe(fetchChargeBoxStats(boxIDs, current.since, current.until)) : {},
+    boxIDs.length && prevMeasurable ? safe(fetchChargeBoxStats(boxIDs, prev.since, prev.until)) : null,
+  ]);
+
+  // Device rows: stats for now and the previous period, null when unknown.
+  const cabinetRow = (id) => ({
+    kind: 'cabinet',
+    id,
+    now: cabNow ? (cabNow[id] ?? NO_DATA) : null,
+    prev: cabPrev ? (cabPrev[id] ?? NO_DATA) : null,
+  });
+  const boxRow = (id) => ({
+    kind: 'chargebox',
+    id,
+    now: boxNow ? (boxNow[id] ?? NO_DATA) : null,
+    prev: boxPrev ? (boxPrev[id] ?? NO_DATA) : null,
+  });
+  const devicesOf = (sid) => [
+    ...(cabsByStation[sid] ?? []).map((c) => cabinetRow(c.cabinet_id)),
+    ...(boxesByStation[sid] ?? []).map((b) => boxRow(b.chargebox_id)),
+  ];
+
+  const rows = stations.map((s) => {
+    const sid = s._id.toString();
+    const devices = devicesOf(sid);
+    const known = devices.every((d) => d.now);
+    const now = devices.map((d) => d.now);
+    const cabs = devices.filter((d) => d.kind === 'cabinet');
+    const boxes = devices.filter((d) => d.kind === 'chargebox');
+    const sum = (xs, f) => xs.reduce((acc, x) => acc + f(x), 0);
+
+    const uptimePct = known ? mean(now.map((st) => st.uptime_pct ?? 0)) : null;
+    const prevUptime = known && devices.every((d) => d.prev)
+      ? mean(devices.map((d) => d.prev.uptime_pct ?? 0)) : null;
+    const swaps = known ? sum(cabs, (d) => (d.now.session_count ?? 0) + (d.now.failed_count ?? 0)) : null;
+    const chargeSessions = known ? sum(boxes, (d) => d.now.session_count ?? 0) : null;
+
+    return {
+      ...s,
+      // Stations saved before the flag existed have no field: off.
+      priority_charging: s.priority_charging === true,
+      cabinet_count: cabs.length,
+      chargebox_count: boxes.length,
+      // online | degraded | offline from its devices right now; unknown when
+      // their stats could not be read. `status` is the admin setting.
+      live_status: known ? deriveStationStatus(now) : 'unknown',
+      devices_online: known ? now.filter((st) => CONNECTED.includes(st.status)).length : null,
+      // Share of time its devices were connected, averaged, measured since
+      // uptime_since: the period, clipped to the 7 days measurable.
+      uptime_pct: uptimePct,
+      uptime_since: now.filter(Boolean).map((st) => st.uptime_since).filter(Boolean).sort()[0] ?? null,
+      uptime_delta: uptimePct !== null && prevUptime !== null ? +(uptimePct - prevUptime).toFixed(1) : null,
+      // Alarms still open (active or acknowledged) on its devices.
+      open_alarms: known ? sum(now, (st) => st.open_alarms ?? 0) : null,
+      // In the period: swaps (completed + failed) at its cabinets, charging
+      // sessions and energy at its charge boxes; total_sessions is both.
+      total_swaps: swaps,
+      total_charge_sessions: chargeSessions,
+      total_sessions: known ? swaps + chargeSessions : null,
+      energy_kwh: known ? +(sum(boxes, (d) => d.now.energy_wh ?? 0) / 1000).toFixed(2) : null,
+    };
+  });
+
+  return {
+    rows,
+    days,
+    cabinets: cabIDs.map(cabinetRow),
+    chargeBoxes: boxIDs.map(boxRow),
+  };
+};
 
 const listStations = async (req, res) => {
   const {
@@ -120,146 +253,61 @@ const listStations = async (req, res) => {
   }
 
   const stations = await Station.find(filter).sort({ createdAt: -1 }).lean();
-  const ids = stations.map((s) => s._id);
-
-  const [allCabinets, chargeBoxCounts] = await Promise.all([
-    Cabinet.find({ station_id: { $in: ids } }).lean(),
-    ChargeBox.aggregate([
-      { $match: { station_id: { $in: ids } } },
-      { $group: { _id: '$station_id', count: { $sum: 1 } } },
-    ]),
-  ]);
-
-  const cbMap = Object.fromEntries(chargeBoxCounts.map((n) => [n._id.toString(), n.count]));
-  const cabsByStation = {};
-  for (const cab of allCabinets) {
-    const sid = cab.station_id.toString();
-    (cabsByStation[sid] ??= []).push(cab);
-  }
-
-  // Two aggregator calls (current + prev period) covering ALL cabinets at once
-  let statsMap = {}, prevStatsMap = {};
-  if (allCabinets.length > 0) {
-    const allCabIDs = allCabinets.map((c) => c.cabinet_id);
-    const { current, prev } = buildPeriodParams(period);
-    try {
-      [statsMap, prevStatsMap] = await Promise.all([
-        fetchCabinetStats(allCabIDs, current.since, current.until),
-        fetchCabinetStats(allCabIDs, prev.since, prev.until),
-      ]);
-    } catch (_) {
-      // aggregator unavailable — return stations without live stats
-    }
-  }
-
-  let data = stations.map((s) => {
-    const sid = s._id.toString();
-    const cabs = cabsByStation[sid] ?? [];
-    const cur = cabs.map((c) => statsMap[c.cabinet_id] ?? { status: 'offline', uptime_pct: 0, session_count: 0, failed_count: 0, fault_count: 0 });
-    const prev = cabs.map((c) => prevStatsMap[c.cabinet_id] ?? { uptime_pct: 0 });
-
-    const liveStatus = deriveStationStatus(cur);
-    const uptimePct = cur.length ? cur.reduce((a, c) => a + (c.uptime_pct ?? 0), 0) / cur.length : null;
-    const prevUptime = prev.length ? prev.reduce((a, c) => a + (c.uptime_pct ?? 0), 0) / prev.length : null;
-    const openAlarms = cur.reduce((a, c) => a + (c.fault_count ?? 0), 0);
-    const totalSwaps = cur.reduce((a, c) => a + (c.session_count ?? 0) + (c.failed_count ?? 0), 0);
-
-    return {
-      ...s,
-      // Stations saved before the flag existed have no field: off.
-      priority_charging: s.priority_charging === true,
-      cabinet_count: cabs.length,
-      chargebox_count: cbMap[sid] ?? 0,
-      live_status: liveStatus,
-      uptime_pct: uptimePct !== null ? +uptimePct.toFixed(1) : null,
-      uptime_delta: uptimePct !== null && prevUptime !== null ? +(uptimePct - prevUptime).toFixed(1) : null,
-      open_alarms: openAlarms,
-      total_swaps: totalSwaps,
-    };
-  });
-
-  return success(res, data);
+  const { rows } = await liveFigures(stations, period);
+  return success(res, rows);
 };
 
 const stationsSummary = async (req, res) => {
   const { period = '7d' } = req.query;
-  const { current, prev, days } = buildPeriodParams(period);
+  const { current } = buildPeriodParams(period);
 
   // Scoped callers get totals over their own stations only — the tiles must
   // not reveal the size of the network they can't see.
   const scope = stationScopeFilter(req);
-  const cabinetFilter = req.stationScope === null ? {} : { station_id: { $in: req.stationScope } };
-
-  const [totalStations, degradedCount, offlineCount, allCabinets, newStations] = await Promise.all([
-    Station.countDocuments(scope),
+  const [stations, maintenanceCount, inactiveCount, newStations] = await Promise.all([
+    Station.find(scope).lean(),
     Station.countDocuments({ ...scope, status: 'maintenance' }),
     Station.countDocuments({ ...scope, status: 'inactive' }),
-    Cabinet.find(cabinetFilter).lean(),
     Station.countDocuments({ ...scope, createdAt: { $gte: new Date(current.since), $lte: new Date(current.until) } }),
   ]);
+  const { rows, days, cabinets, chargeBoxes } = await liveFigures(stations, period);
 
-  const totalCabinets = allCabinets.length;
+  const devices = [...cabinets, ...chargeBoxes];
+  const known = devices.every((d) => d.now);
+  const online = (ds) => (known ? ds.filter((d) => CONNECTED.includes(d.now.status)).length : null);
+  const sum = (ds, f) => (known ? ds.reduce((acc, d) => acc + f(d.now), 0) : null);
 
-  if (!allCabinets.length) {
-    return success(res, {
-      total_stations: totalStations,
-      total_delta: newStations,
-      total_cabinets: 0,
-      cabinets_online: 0,
-      total_active_faults: 0,
-      swap_success_rate: null,
-      total_swaps: 0,
-      avg_uptime_pct: null,
-      uptime_delta: null,
-      degraded_count: degradedCount,
-      offline_count: offlineCount,
-      period_days: days,
-    });
-  }
-
-  const allCabIDs = allCabinets.map((c) => c.cabinet_id);
-  let statsMap = {}, prevStatsMap = {};
-  try {
-    [statsMap, prevStatsMap] = await Promise.all([
-      fetchCabinetStats(allCabIDs, current.since, current.until),
-      fetchCabinetStats(allCabIDs, prev.since, prev.until),
-    ]);
-  } catch (_) { /* aggregator unavailable */ }
-
-  let uptimeSum = 0, prevUptimeSum = 0, cabinetsOnline = 0, totalActiveFaults = 0;
-  let totalSwapSuccess = 0, totalSwapFailed = 0;
-  for (const cab of allCabinets) {
-    const cur = statsMap[cab.cabinet_id];
-    const prv = prevStatsMap[cab.cabinet_id];
-    // Always accumulate uptime — cabinets absent from aggregator count as 0%, not excluded.
-    // This keeps the denominator honest: avg is over all totalCabinets, not just those with data.
-    uptimeSum += cur?.uptime_pct ?? 0;
-    prevUptimeSum += prv?.uptime_pct ?? 0;
-    if (!cur) continue;
-    if (cur.status === 'online' || cur.status === 'in_use') cabinetsOnline++;
-    totalActiveFaults += cur.fault_count ?? 0;
-    totalSwapSuccess += cur.session_count ?? 0;
-    totalSwapFailed += cur.failed_count ?? 0;
-  }
-
-  const totalSwaps = totalSwapSuccess + totalSwapFailed;
-  const swapSuccessRate = totalSwaps > 0 ? +(totalSwapSuccess / totalSwaps * 100).toFixed(1) : null;
-
-  const avgUptime = totalCabinets > 0 ? +(uptimeSum / totalCabinets).toFixed(1) : null;
-  const prevAvgUptime = totalCabinets > 0 ? +(prevUptimeSum / totalCabinets).toFixed(1) : null;
+  const swapOk = sum(cabinets, (st) => st.session_count ?? 0);
+  const swapFailed = sum(cabinets, (st) => st.failed_count ?? 0);
+  const totalSwaps = known ? swapOk + swapFailed : null;
+  const avgUptime = known ? mean(devices.map((d) => d.now.uptime_pct ?? 0)) : null;
+  const prevAvgUptime = known && devices.length && devices.every((d) => d.prev)
+    ? mean(devices.map((d) => d.prev.uptime_pct ?? 0)) : null;
 
   return success(res, {
-    total_stations: totalStations,
+    total_stations: stations.length,
     total_delta: newStations,
-    total_cabinets: totalCabinets,
-    cabinets_online: cabinetsOnline,
-    total_active_faults: totalActiveFaults,
-    swap_success_rate: swapSuccessRate,
+    total_cabinets: cabinets.length,
+    cabinets_online: online(cabinets),
+    total_chargeboxes: chargeBoxes.length,
+    chargeboxes_online: online(chargeBoxes),
+    // Alarms still open on every device.
+    total_active_faults: sum(devices, (st) => st.open_alarms ?? 0),
+    swap_success_rate: totalSwaps ? +((swapOk / totalSwaps) * 100).toFixed(1) : null,
     total_swaps: totalSwaps,
+    total_charge_sessions: sum(chargeBoxes, (st) => st.session_count ?? 0),
+    energy_kwh: known ? +(sum(chargeBoxes, (st) => st.energy_wh ?? 0) / 1000).toFixed(2) : null,
+    // Share of time connected, averaged over every device (see liveFigures).
     avg_uptime_pct: avgUptime,
     uptime_delta: avgUptime !== null && prevAvgUptime !== null ? +(avgUptime - prevAvgUptime).toFixed(1) : null,
-    degraded_count: degradedCount,
-    offline_count: offlineCount,
+    // Live: stations by what their devices are doing now.
+    online_count: rows.filter((r) => r.live_status === 'online').length,
+    degraded_count: rows.filter((r) => r.live_status === 'degraded').length,
+    offline_count: rows.filter((r) => r.live_status === 'offline').length,
+    unknown_count: rows.filter((r) => r.live_status === 'unknown').length,
+    // Admin settings (the Status field when editing a station).
+    maintenance_count: maintenanceCount,
+    inactive_count: inactiveCount,
     period_days: days,
   });
 };
