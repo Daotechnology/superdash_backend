@@ -1,0 +1,339 @@
+{
+  "info": {
+    "name": "SuperDash - Reports",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Reports. Needs the reports.view permission; scoped users see only their stations."
+  },
+  "item": [
+    {
+      "name": "Login (saves token)",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const j = pm.response.json();",
+              "const t = j?.data?.access_token ?? j?.data?.token;",
+              "if (t) pm.collectionVariables.set('token', t);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/auth/login",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "auth",
+            "login"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"you@example.com\",\n  \"password\": \"your-password\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "Charging Operations Report",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/reports/charging-operations?period=today",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "reports",
+            "charging-operations"
+          ],
+          "query": [
+            {
+              "key": "period",
+              "value": "today",
+              "description": "today | week | month | custom",
+              "disabled": false
+            },
+            {
+              "key": "from",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            },
+            {
+              "key": "to",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            }
+          ]
+        },
+        "description": "headline (active_charging_stations, total_energy_kwh, total_sessions, charger_utilization_pct, fault_count, session_success_rate_pct \u2014 each {value, previous, change, change_unit}; charger_uptime_pct; avg_kwh_per_session), trend {bucket hour|day, points [{start, sessions, energy_kwh, failed}]}, stations [{name, active_chargers {online,total}, sessions, energy_kwh, avg_kwh_per_session, faults, fault_rate, success_rate, utilization, uptime}], summary (sentences), compared_with {label, from, to}."
+      }
+    },
+    {
+      "name": "Charging Operations Report (CSV)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/reports/charging-operations?period=today&format=csv",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "reports",
+            "charging-operations"
+          ],
+          "query": [
+            {
+              "key": "period",
+              "value": "today",
+              "description": "today | week | month | custom",
+              "disabled": false
+            },
+            {
+              "key": "from",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            },
+            {
+              "key": "to",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            },
+            {
+              "key": "format",
+              "value": "csv",
+              "description": "Export CSV",
+              "disabled": false
+            }
+          ]
+        },
+        "description": "Same report as CSV, for Export CSV."
+      }
+    },
+    {
+      "name": "Battery Swap Operations Report",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/reports/swap-operations?period=today",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "reports",
+            "swap-operations"
+          ],
+          "query": [
+            {
+              "key": "period",
+              "value": "today",
+              "description": "today | week | month | custom",
+              "disabled": false
+            },
+            {
+              "key": "from",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            },
+            {
+              "key": "to",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            }
+          ]
+        },
+        "description": "headline (active_swap_stations, swap_cabinet_uptime_pct, total_swap_count, fault_count, session_success_rate_pct \u2014 each {value, previous, change, change_unit}; avg_swap_seconds; stock_readiness), trend {bucket, points [{start, sessions, completed, failed, uptime_pct, avg_swap_seconds}]}, stations [{name, active_cabinets {online,total}, swaps, completed, failed, success_rate, fault_rate, faults, uptime, stock}], outcomes [{outcome, sessions, share}], summary, compared_with."
+      }
+    },
+    {
+      "name": "Battery Swap Operations Report (CSV)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/reports/swap-operations?period=today&format=csv",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "reports",
+            "swap-operations"
+          ],
+          "query": [
+            {
+              "key": "period",
+              "value": "today",
+              "description": "today | week | month | custom",
+              "disabled": false
+            },
+            {
+              "key": "from",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            },
+            {
+              "key": "to",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            },
+            {
+              "key": "format",
+              "value": "csv",
+              "description": "Export CSV",
+              "disabled": false
+            }
+          ]
+        },
+        "description": "Same report as CSV, for Export CSV."
+      }
+    },
+    {
+      "name": "Battery Health and Inventory Report",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/reports/battery-health?period=today",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "reports",
+            "battery-health"
+          ],
+          "query": [
+            {
+              "key": "period",
+              "value": "today",
+              "description": "today | week | month | custom",
+              "disabled": false
+            },
+            {
+              "key": "from",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            },
+            {
+              "key": "to",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            }
+          ]
+        },
+        "description": "headline (total_batteries {value, by_oem, not_seen_since_tracking}, fleet_avg_soh {value, batteries_reporting, not_reported, below_replace_threshold}, online_connectivity {value, online_pct, offline}, fleet_avg_soc, seen_in_period, soh_change), distribution [{band, label, count}] incl. not_reported, oem_comparison {rows, total}, watchlist (SoH < 70%, lowest first), summary. Inventory and SoH are as of now; the period sets seen_in_period and soh_change."
+      }
+    },
+    {
+      "name": "Battery Health and Inventory Report (CSV)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{token}}"
+          }
+        ],
+        "url": {
+          "raw": "{{base_url}}/reports/battery-health?period=today&format=csv",
+          "host": [
+            "{{base_url}}"
+          ],
+          "path": [
+            "reports",
+            "battery-health"
+          ],
+          "query": [
+            {
+              "key": "period",
+              "value": "today",
+              "description": "today | week | month | custom",
+              "disabled": false
+            },
+            {
+              "key": "from",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            },
+            {
+              "key": "to",
+              "value": "",
+              "description": "YYYY-MM-DD, required with custom",
+              "disabled": true
+            },
+            {
+              "key": "format",
+              "value": "csv",
+              "description": "Export CSV",
+              "disabled": false
+            }
+          ]
+        },
+        "description": "Same report as CSV, for Export CSV."
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "https://superdash.qoraymobility.com/api/v1"
+    },
+    {
+      "key": "token",
+      "value": ""
+    }
+  ]
+}

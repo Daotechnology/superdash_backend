@@ -155,6 +155,13 @@ const CATALOG = [
     ],
   },
   {
+    module: 'reports',
+    label: 'Reports',
+    permissions: [
+      ['reports.view', 'View and export reports'],
+    ],
+  },
+  {
     module: 'notifications',
     label: 'Notifications',
     permissions: [
