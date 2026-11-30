@@ -649,6 +649,9 @@ const getStationAnalytics = async (req, res) => {
     type: station.type,
     status: station.status,
     location: station.location,
+    // Switched on for Priority Charge bookings (PATCH /:id/priority-charging).
+    // Stations saved before the flag existed have no field: off.
+    priority_charging: station.priority_charging === true,
   };
 
   if (station.type === 'charge') {
