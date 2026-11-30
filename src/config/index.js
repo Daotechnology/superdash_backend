@@ -11,7 +11,9 @@ const schema = Joi.object({
 
   CORS_ORIGIN: Joi.string().default('*'),
   RATE_LIMIT_WINDOW_MS: Joi.number().integer().default(15 * 60 * 1000),
-  RATE_LIMIT_MAX: Joi.number().integer().default(100),
+  // Per client address, every route. A dashboard page makes ~10 requests and
+  // live views poll, so this is set to stop floods, not people.
+  RATE_LIMIT_MAX: Joi.number().integer().default(5000),
 
   LOG_LEVEL: Joi.string()
     .valid('fatal', 'error', 'warn', 'info', 'debug', 'trace')

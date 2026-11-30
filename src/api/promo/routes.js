@@ -11,7 +11,7 @@ const {
 const { signupSchema, availabilityQuerySchema, listQuerySchema } = require('./schema');
 const { validate } = require('../../middlewares/validate');
 const { authenticate, requirePermission } = require('../../middlewares/auth');
-const { strictLimiter } = require('../../middlewares/rateLimiter');
+const { publicFormLimiter } = require('../../middlewares/rateLimiter');
 
 const router = Router();
 
@@ -27,12 +27,12 @@ router.get('/stations', listStations);
 
 router.get('/availability', validate(availabilityQuerySchema, 'query'), getAvailability);
 
-// strictLimiter (10 per 15 min per IP) rather than the app-wide default,
+// publicFormLimiter (10 per 15 min per IP) rather than the app-wide default,
 // because an open write endpoint on a public marketing page is the most
 // attractive thing in this service to point a script at. Applied only to the
 // write — rate-limiting the availability lookup would break the page for
 // anyone browsing slots before deciding.
-router.post('/signup', strictLimiter, validate(signupSchema), submitSignup);
+router.post('/signup', publicFormLimiter, validate(signupSchema), submitSignup);
 
 // ─── Authenticated: the operator's view ──────────────────────────────────────
 // Reuses dashboard:view rather than introducing a promo-specific permission.
