@@ -3,7 +3,10 @@
 const mongoose = require('mongoose');
 
 const { PriorityPlan, withPricing } = require('../../models/priorityPlan');
-const { NotFoundError } = require('../../utils/errors');
+const {
+  PrioritySessionPricing, SINGLETON_KEY, getPricing, toView,
+} = require('../../models/prioritySessionPricing');
+const { BadRequestError, NotFoundError } = require('../../utils/errors');
 const { success, created, noContent } = require('../../utils/response');
 const { recordAudit } = require('../../services/audit');
 
@@ -77,6 +80,56 @@ const listPlansForService = async (req, res) => {
   return success(res, plans.map(withPricing));
 };
 
+// ── Pay per session ─────────────────────────────────────────────────────────
+// The one price for customers without a subscription.
+
+// GET /priority-plans/pay-per-session
+const getSessionPricing = async (req, res) => success(res, toView(await getPricing()));
+
+// PUT /priority-plans/pay-per-session { price_per_kwh, min_kwh, max_kwh,
+// kwh_step, overage_rate_per_kwh, description, is_active } — creates it the
+// first time.
+const updateSessionPricing = async (req, res) => {
+  const existing = await getPricing();
+  if (!existing && req.body.price_per_kwh === undefined) {
+    throw new BadRequestError('price_per_kwh is required the first time pay per session is set up');
+  }
+  const merged = {
+    min_kwh: 10, max_kwh: 100, kwh_step: 10, ...existing?.toObject(), ...req.body,
+  };
+  if (merged.min_kwh > merged.max_kwh) {
+    throw new BadRequestError('min_kwh cannot be more than max_kwh');
+  }
+  const pricing = await PrioritySessionPricing.findOneAndUpdate(
+    { key: SINGLETON_KEY },
+    { $set: { ...req.body, updated_by: req.user?.email ?? null } },
+    {
+      new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true,
+    },
+  );
+  recordAudit({
+    actor: req.user,
+    action: 'priority_session_pricing.updated',
+    targetType: 'priority_session_pricing',
+    targetId: pricing._id,
+    targetLabel: 'Pay per session',
+    metadata: req.body,
+  });
+  return success(res, toView(pricing), 'Pay per session price updated');
+};
+
+// GET /priority-plans/internal/pay-per-session — for the Priority Charge
+// service only.
+const sessionPricingForService = async (req, res) => success(res, toView(await getPricing()));
+
 module.exports = {
-  listPlans, getPlan, createPlan, updatePlan, deletePlan, listPlansForService,
+  listPlans,
+  getPlan,
+  createPlan,
+  updatePlan,
+  deletePlan,
+  listPlansForService,
+  getSessionPricing,
+  updateSessionPricing,
+  sessionPricingForService,
 };

@@ -35,6 +35,7 @@ const ACTIONS = [
   'priority_plan.created',
   'priority_plan.updated',
   'priority_plan.deleted',
+  'priority_session_pricing.updated',
   'charger_type.created',
   'charger_type.updated',
   'charger_type.deleted',
@@ -47,7 +48,7 @@ const auditLogSchema = new mongoose.Schema(
     actor_name: { type: String, required: true },
     actor_email: { type: String, required: true },
     action: { type: String, enum: ACTIONS, required: true },
-    target_type: { type: String, enum: ['user', 'role', 'station', 'priority_plan', 'charger_type'], required: true },
+    target_type: { type: String, enum: ['user', 'role', 'station', 'priority_plan', 'priority_session_pricing', 'charger_type'], required: true },
     target_id: { type: mongoose.Schema.Types.ObjectId, required: true },
     target_label: { type: String, required: true },
     // Free-form detail per action, e.g. { from_role: 'Operator', to_role: 'Admin' }

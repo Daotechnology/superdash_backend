@@ -35,4 +35,15 @@ const updatePlanSchema = Joi.object({
   is_active: Joi.boolean(),
 }).min(1);
 
-module.exports = { createPlanSchema, updatePlanSchema };
+const sessionPricingSchema = Joi.object({
+  price_per_kwh: Joi.number().min(0),
+  min_kwh: Joi.number().min(1).max(1000),
+  max_kwh: Joi.number().min(1).max(1000),
+  kwh_step: Joi.number().min(1).max(1000),
+  // null: charge overage at price_per_kwh.
+  overage_rate_per_kwh: Joi.number().min(0).allow(null),
+  description: Joi.string().trim().max(500).allow(''),
+  is_active: Joi.boolean(),
+}).min(1);
+
+module.exports = { createPlanSchema, updatePlanSchema, sessionPricingSchema };
